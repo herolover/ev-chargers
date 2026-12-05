@@ -70,6 +70,7 @@ body { background: #e5e7eb; }
 }
 .places .chip { flex: none; }
 .chip-add { font-weight: 600; }
+#map.picking { cursor: crosshair; }
 
 .place-pin {
   transform: translate(-50%, -50%);

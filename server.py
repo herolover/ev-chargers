@@ -1,4 +1,4 @@
-"""Serves the web app and the combined charger data at /api/stations.
+"""Serves the web app, the combined charger data (/api/stations) and synced places (/api/places).
 
 The sources (see sources/) come in different formats and most send no CORS headers,
 so the server fetches and normalises them; the browser gets one compact file.
@@ -11,6 +11,8 @@ Settings (flags or environment variables):
   --host / HOST                        interface to listen on (default 127.0.0.1)
   --port / PORT                        port (default 8000)
   --refresh / REFRESH_SECONDS          how often to refresh the charger data (default 600)
+  SYNC_KEY                             secret code for syncing saved places between devices;
+                                       place sync is disabled when unset
 """
 import argparse
 import os
@@ -23,20 +25,60 @@ from pathlib import Path
 
 import sources
 from aggregator import Aggregator
+from places_store import MAX_BODY_BYTES, InvalidPlaces, PlacesStore
 
 ROOT = Path(__file__).parent
 WEB_DIR = ROOT / "web"
-CACHE_DIR = ROOT / ".cache"
+CACHE_DIR = ROOT / ".cache"  # downloaded data: safe to delete
+DATA_DIR = ROOT / "data"  # user data (synced places): keep
 
 
 class Handler(SimpleHTTPRequestHandler):
     data = None  # Aggregator, set in main()
+    places = None  # PlacesStore, or None when place sync is disabled
 
     def do_GET(self):
         if self.path == "/api/stations":
             self.send_stations()
+        elif self.path == "/api/places":
+            self.handle_places(write=False)
         else:
             super().do_GET()
+
+    def do_PUT(self):
+        if self.path == "/api/places":
+            self.handle_places(write=True)
+        else:
+            self.send_error(405)
+
+    def handle_places(self, write):
+        if self.places is None:
+            self.send_error(404, "Place sync is not enabled on this server")
+            return
+        if not self.places.authorized(self.bearer_token()):
+            self.send_error(401, "Wrong or missing sync code")
+            return
+        if write:
+            try:
+                length = int(self.headers.get("Content-Length", 0))
+                if length > MAX_BODY_BYTES:
+                    self.send_error(413, "Too many places")
+                    return
+                self.places.write(self.rfile.read(length))
+            except (ValueError, InvalidPlaces) as err:
+                self.send_error(400, f"Invalid places: {err}")
+                return
+        body = self.places.read()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")  # personal data: never cache
+        self.end_headers()
+        self.wfile.write(body)
+
+    def bearer_token(self):
+        scheme, _, token = self.headers.get("Authorization", "").partition(" ")
+        return token if scheme == "Bearer" else ""
 
     def send_stations(self):
         try:
@@ -94,6 +136,8 @@ def main():
 
     Handler.data = Aggregator(sources.ALL, CACHE_DIR, args.refresh)
     Handler.data.start()
+    if env("SYNC_KEY"):
+        Handler.places = PlacesStore(DATA_DIR / "places.json", env("SYNC_KEY"))
 
     host = "0.0.0.0" if args.lan else args.host
     server = ThreadingHTTPServer((host, args.port), partial(Handler, directory=WEB_DIR))

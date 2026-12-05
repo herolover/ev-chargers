@@ -70,27 +70,41 @@ export function createMap(element, popupContent) {
     else userMarker = L.marker([lat, lon], { icon: divIcon('<div class="user-dot"></div>'), interactive: false, zIndexOffset: 1000 }).addTo(map);
   }
 
-  // placePopup(place) returns the popup content for a place marker.
-  function showPlaces(places, placePopup) {
+  // placePopup(place) returns the popup content; onMove(place, {lat, lon}) is called after a drag.
+  function showPlaces(places, placePopup, onMove) {
     placesLayer.clearLayers();
     for (const place of places) {
       const icon = divIcon(`<div class="place-pin">${escapeHtml(place.name)}</div>`);
-      L.marker([place.lat, place.lon], { icon, zIndexOffset: 900 })
+      L.marker([place.lat, place.lon], { icon, zIndexOffset: 900, draggable: true })
         .bindPopup(() => placePopup(place), POPUP_OPTIONS)
+        .on('dragend', (event) => {
+          const { lat, lng } = event.target.getLatLng();
+          onMove(place, { lat, lon: lng });
+        })
         .addTo(placesLayer);
     }
+  }
+
+  // Calls onPick({lat, lon}) on the next tap on the map; returns a function that cancels it.
+  function pickPoint(onPick) {
+    const handler = ({ latlng }) => {
+      cancel();
+      onPick({ lat: latlng.lat, lon: latlng.lng });
+    };
+    const cancel = () => {
+      map.off('click', handler);
+      element.classList.remove('picking');
+    };
+    map.on('click', handler);
+    element.classList.add('picking');
+    return cancel;
   }
 
   function centerOn({ lat, lon }) {
     map.setView([lat, lon], Math.max(map.getZoom(), USER_ZOOM));
   }
 
-  function center() {
-    const { lat, lng } = map.getCenter();
-    return { lat, lon: lng };
-  }
-
-  return { render, showUser, showPlaces, centerOn, center };
+  return { render, showUser, showPlaces, pickPoint, centerOn };
 }
 
 function stationIcon(station) {

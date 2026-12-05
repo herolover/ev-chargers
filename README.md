@@ -32,14 +32,15 @@ sources/eco_movement.py  LU  Eco-Movement (national AP)   DATEX II ┘
 - **`aggregator.py`**: refreshes all sources in the background every `REFRESH_SECONDS` and combines them into
   one gzipped document. Each source's last good result is cached on its own, so a failing source keeps its
   previous data and never affects the others.
-- **`server.py`**: serves `web/` and `/api/stations`. Responses carry an ETag, so clients re-download only
+- **`places_store.py`**: the user's saved places, shared across devices (see *Place sync* below).
+- **`server.py`**: serves `web/`, `/api/stations` and `/api/places`. Responses carry an ETag, so clients re-download only
   when the data has changed.
 - **`web/`**: a static page using Leaflet and OpenStreetMap tiles, with no build step.
   - `js/api.js`: the only code that reads the protocol; turns it into `Station` objects
   - `js/map.js`: map, clustered markers, user location dot
   - `js/popup.js`: station popup (free count, distance, last update, Google Maps / Route)
   - `js/geo.js`: geolocation and distance
-  - `js/places.js`: saved places (Home, Work…), stored only in the browser (`localStorage`), never on the server
+  - `js/places.js`: saved places (Home, Work…): cached in the browser, synced via `/api/places` when set up
   - `js/placesBar.js`: the bottom bar (Me, places, +) and the place marker popup
   - `js/html.js`: HTML escaping
   - `js/main.js`: wires it together: filters, places, distance origin, location, polling every 60 s
@@ -60,12 +61,28 @@ On the homelab, `deploy/compose.yaml` lives in `~/docker-compose/ev-chargers/`, 
 cd ~/docker-compose/ev-chargers && sudo docker compose pull && sudo docker compose up -d
 ```
 
+## Place sync
+
+Saved places can be shared between devices (phone, PC, car browser). The server's `SYNC_KEY` setting holds one
+secret code, and each device opens `https://<site>/#sync=<SYNC_KEY>` once. The app stores the code and removes
+it from the address bar. Without `SYNC_KEY`, places stay in each browser only.
+
+- **Storage:** places are kept in `data/places.json` on the server (the `./data` folder next to the compose
+  file on the homelab).
+- **Security:**
+  - There is exactly one sync space, so nobody can create new storage.
+  - Writes need the code, replace the same file, and are limited to 16 KB / 50 places with validated fields.
+  - The code is in the URL fragment (`#`), which browsers never send to servers or logs. Requests send it in
+    the `Authorization` header over HTTPS.
+  - If the link leaks, change `SYNC_KEY` and restart: the old link stops working.
+
 ## Reading the map
 
 - Pins show `free/total` sockets. Green means at least one is free, red means none are. ⚡ marks DC fast charging.
 - Clusters show the number of free sockets inside them. Red means none, amber means under 25 %, green means more.
 - The bottom bar switches where distances are measured from: **Me** (live location) or a saved place
-  ("350 m from Work"). **+** saves the current map centre as a place. Tap a place's marker to remove it.
+  ("350 m from Work"). **+** then a tap on the map adds a place. Drag a place's marker to move it, or tap it
+  to remove it.
 - "Updated" in a popup is the last status change the operator reported. A long time can be normal for a street
   charger, but not for a busy fast-charging hub.
 

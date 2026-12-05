@@ -4,8 +4,8 @@ export const ME = 'me';
 
 /**
  * @param {HTMLElement} element
- * @param {{onSelect: (id: string) => void, onAdd: () => void}} handlers
- * @returns {(places: import('./places.js').Place[], activeId: string) => void} render function
+ * @param {{onSelect: (id: string) => void, onAdd: () => void}} handlers  onAdd toggles "pick a point" mode
+ * @returns {(places: import('./places.js').Place[], activeId: string, picking: boolean) => void} render
  */
 export function createPlacesBar(element, { onSelect, onAdd }) {
   element.addEventListener('click', (event) => {
@@ -15,11 +15,11 @@ export function createPlacesBar(element, { onSelect, onAdd }) {
     else onSelect(button.dataset.id);
   });
 
-  return function render(places, activeId) {
+  return function render(places, activeId, picking) {
     element.replaceChildren(
       chip('◎ Me', ME, activeId),
       ...places.map((place) => chip(place.name, place.id, activeId)),
-      addButton(),
+      addButton(picking),
     );
   };
 }
@@ -49,12 +49,13 @@ function chip(label, id, activeId) {
   return button;
 }
 
-function addButton() {
+function addButton(picking) {
   const button = document.createElement('button');
   button.type = 'button';
   button.className = 'chip chip-add';
   button.dataset.add = 'true';
-  button.textContent = '+';
-  button.setAttribute('aria-label', 'Save the map centre as a place');
+  button.textContent = picking ? '✕ Cancel' : '+';
+  button.setAttribute('aria-pressed', picking);
+  button.setAttribute('aria-label', picking ? 'Cancel adding a place' : 'Add a place');
   return button;
 }

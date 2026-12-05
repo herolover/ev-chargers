@@ -7,8 +7,10 @@ services:
     restart: unless-stopped
     environment:
       REFRESH_SECONDS: 600 # how often to refresh charger data from the sources
+    env_file: .env # SYNC_KEY=<secret code for syncing places>; not in git
     volumes:
       - cache:/app/.cache # keeps the last downloaded data across restarts
+      - ./data:/app/data # synced places (places.json): your data, back it up with the folder
     networks:
       - web # shared with Caddy
 

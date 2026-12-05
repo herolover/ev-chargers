@@ -3,7 +3,7 @@ import { DataNotReadyError, fetchStations } from './api.js';
 import { createMap } from './map.js';
 import { renderPopup } from './popup.js';
 import { getPosition, watchPosition } from './geo.js';
-import { createPlace, loadPlaces, savePlaces } from './places.js';
+import { adoptSyncCodeFromUrl, createPlace, isSyncEnabled, loadCachedPlaces, savePlaces, syncPlaces } from './places.js';
 import { ME, createPlacesBar, placePopup } from './placesBar.js';
 
 const REFRESH_MS = 60_000;
@@ -13,15 +13,16 @@ const state = {
   stations: [],
   generatedAt: null,
   filters: { freeOnly: false, fastOnly: false },
-  places: loadPlaces(),
+  places: [],
   originId: ME, // where distances are measured from: ME (live location) or a place id
+  cancelPick: null, // set while waiting for a tap on the map to add a place
 };
 
 const statusEl = document.getElementById('status');
 const map = createMap(document.getElementById('map'), (station) => renderPopup(station, currentOrigin()));
 const renderPlacesBar = createPlacesBar(document.getElementById('places'), {
   onSelect: selectOrigin,
-  onAdd: addPlace,
+  onAdd: togglePickMode,
 });
 
 // ---- Stations -------------------------------------------------------------
@@ -88,16 +89,34 @@ function selectOrigin(id) {
 // ---- Places ---------------------------------------------------------------
 
 function renderPlaces() {
-  renderPlacesBar(state.places, state.originId);
-  map.showPlaces(state.places, (place) => placePopup(place, removePlace));
+  renderPlacesBar(state.places, state.originId, Boolean(state.cancelPick));
+  map.showPlaces(state.places, (place) => placePopup(place, removePlace), movePlace);
 }
 
-function addPlace() {
-  const name = prompt('Save the centre of the map as a place. Name:')?.trim();
-  if (!name) return;
-  const place = createPlace(name, map.center());
-  updatePlaces([...state.places, place]);
-  selectOrigin(place.id);
+// "+" starts pick mode: the next tap on the map becomes the place. Tapping it again cancels.
+function togglePickMode() {
+  if (state.cancelPick) return stopPicking();
+  state.cancelPick = map.pickPoint((point) => {
+    stopPicking();
+    const name = prompt('Name for this place (e.g. Home, Work):')?.trim();
+    if (!name) return;
+    const place = createPlace(name, point);
+    updatePlaces([...state.places, place]);
+    selectOrigin(place.id);
+  });
+  showStatus('Tap the map where the place is');
+  renderPlaces();
+}
+
+function stopPicking() {
+  state.cancelPick?.();
+  state.cancelPick = null;
+  renderPlaces();
+  if (state.generatedAt) render(); // restore the normal status line
+}
+
+function movePlace(place, point) {
+  updatePlaces(state.places.map((p) => (p.id === place.id ? createPlace(p.name, point, p.id) : p)));
 }
 
 function removePlace(place) {
@@ -108,8 +127,20 @@ function removePlace(place) {
 
 function updatePlaces(places) {
   state.places = places;
-  if (!savePlaces(places)) showStatus("Couldn't save places: browser storage is blocked", true);
   renderPlaces();
+  savePlaces(places).catch((err) => showStatus(`Places saved on this device only: ${err.message}`, true));
+}
+
+// Pulls places changed on other devices (on start and whenever the app comes back to the foreground).
+async function pullPlaces() {
+  if (!isSyncEnabled()) return;
+  try {
+    state.places = await syncPlaces();
+    if (!state.places.some((p) => p.id === state.originId)) state.originId = ME;
+    renderPlaces();
+  } catch (err) {
+    showStatus(`Couldn't sync places: ${err.message}`, true);
+  }
 }
 
 // ---- Live location (optional: without it the map works, just without "Me") --
@@ -136,9 +167,16 @@ function locateMe() {
 
 // ---- Start ----------------------------------------------------------------
 
+adoptSyncCodeFromUrl();
+state.places = loadCachedPlaces();
 setupFilters();
 renderPlaces();
+pullPlaces();
 startLocation(false); // quiet on load: no location is fine
 refresh();
 setInterval(() => !document.hidden && refresh(), REFRESH_MS);
-document.addEventListener('visibilitychange', () => !document.hidden && refresh());
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) return;
+  refresh();
+  pullPlaces();
+});
