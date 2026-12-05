@@ -32,15 +32,18 @@ sources/eco_movement.py  LU  Eco-Movement (national AP)   DATEX II ┘
 - **`aggregator.py`**: refreshes all sources in the background every `REFRESH_SECONDS` and combines them into
   one gzipped document. Each source's last good result is cached on its own, so a failing source keeps its
   previous data and never affects the others.
-- **`places_store.py`**: the user's saved places, shared across devices (see *Place sync* below).
-- **`server.py`**: serves `web/`, `/api/stations` and `/api/places`. Responses carry an ETag, so clients re-download only
+- **`db.py`**: SQLite database (`data/app.db`) with users, sessions and places.
+- **`auth.py`**: Google sign-in (OpenID Connect with PKCE) and login sessions.
+- **`places_repo.py`**: each user's saved places, with validation and a 50-place limit.
+- **`server.py`**: HTTP routing only. Its docstring lists all routes. Responses carry an ETag, so clients re-download only
   when the data has changed.
 - **`web/`**: a static page using Leaflet and OpenStreetMap tiles, with no build step.
   - `js/api.js`: the only code that reads the protocol; turns it into `Station` objects
   - `js/map.js`: map, clustered markers, user location dot
   - `js/popup.js`: station popup (free count, distance, last update, Google Maps / Route)
   - `js/geo.js`: geolocation and distance
-  - `js/places.js`: saved places (Home, Work…): cached in the browser, synced via `/api/places` when set up
+  - `js/account.js`: who is signed in; sign out
+  - `js/places.js`: API client for the user's places (nothing is stored in the browser)
   - `js/placesBar.js`: the bottom bar (Me, places, +) and the place marker popup
   - `js/html.js`: HTML escaping
   - `js/main.js`: wires it together: filters, places, distance origin, location, polling every 60 s
@@ -61,28 +64,43 @@ On the homelab, `deploy/compose.yaml` lives in `~/docker-compose/ev-chargers/`, 
 cd ~/docker-compose/ev-chargers && sudo docker compose pull && sudo docker compose up -d
 ```
 
-## Place sync
+## Accounts and places
 
-Saved places can be shared between devices (phone, PC, car browser). The server's `SYNC_KEY` setting holds one
-secret code, and each device opens `https://<site>/#sync=<SYNC_KEY>` once. The app stores the code and removes
-it from the address bar. Without `SYNC_KEY`, places stay in each browser only.
+Signing in with Google gives each person their own saved places, stored on the server in `data/app.db`
+(SQLite) and available on every device they sign in on. Every edit is saved straight away. The map itself stays
+public; signing in is only needed for places.
 
-- **Storage:** places are kept in `data/places.json` on the server (the `./data` folder next to the compose
-  file on the homelab).
-- **Security:**
-  - There is exactly one sync space, so nobody can create new storage.
-  - Writes need the code, replace the same file, and are limited to 16 KB / 50 places with validated fields.
-  - The code is in the URL fragment (`#`), which browsers never send to servers or logs. Requests send it in
-    the `Authorization` header over HTTPS.
-  - If the link leaks, change `SYNC_KEY` and restart: the old link stops working.
+Setup (once):
+1. In the [Google Cloud console](https://console.cloud.google.com/), create a project, then the OAuth consent
+   screen (External). Then create an **OAuth client ID** of type *Web application* with these authorized redirect URIs:
+   `https://ev.homelab.herolover.dev/auth/callback` (and `http://localhost:8000/auth/callback` for local dev).
+2. Put the settings in `.env` next to the compose file (never in git):
+   ```
+   GOOGLE_CLIENT_ID=…apps.googleusercontent.com
+   GOOGLE_CLIENT_SECRET=…
+   PUBLIC_URL=https://ev.homelab.herolover.dev
+   ALLOWED_EMAILS=you@gmail.com,partner@gmail.com   # optional; empty = any Google account
+   ```
+Without `GOOGLE_CLIENT_ID`, sign-in is off and the map works without places.
+
+Security:
+- **Sign-in:** authorization code flow with PKCE and a `state` check. The ID token is fetched directly from
+  Google and its issuer, audience, expiry and verified email are checked.
+- **Sessions:** random 256-bit tokens in an `HttpOnly`, `SameSite=Lax` cookie (`Secure` over HTTPS), valid
+  180 days. The database stores only their SHA-256 hashes.
+- **Forged requests (CSRF):** writes must be JSON, which other sites' forms can't send.
+- **Per-user data:** every query is scoped to the signed-in user.
+- **Disk:** at most 50 places per user and 4 KB per request. `ALLOWED_EMAILS` limits who can create an
+  account at all.
+- **Logs:** access logs drop query strings, so the one-time sign-in code isn't logged.
 
 ## Reading the map
 
 - Pins show `free/total` sockets. Green means at least one is free, red means none are. ⚡ marks DC fast charging.
 - Clusters show the number of free sockets inside them. Red means none, amber means under 25 %, green means more.
 - The bottom bar switches where distances are measured from: **Me** (live location) or a saved place
-  ("350 m from Work"). **+** then a tap on the map adds a place. Drag a place's marker to move it, or tap it
-  to remove it.
+  ("350 m from Work"). When signed in: **+** then a tap on the map adds a place. Drag a place's marker to move
+  it, or tap it to remove it. The round initial is your account (tap to sign out).
 - "Updated" in a popup is the last status change the operator reported. A long time can be normal for a street
   charger, but not for a busy fast-charging hub.
 

@@ -2,7 +2,9 @@
 !server.py
 !aggregator.py
 !model.py
-!places_store.py
+!db.py
+!auth.py
+!places_repo.py
 !sources/
 !web/
 **/__pycache__

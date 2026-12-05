@@ -1,9 +1,10 @@
-// Wires data, map, filters, places and location together.
+// Wires data, map, filters, account, places and location together.
 import { DataNotReadyError, fetchStations } from './api.js';
 import { createMap } from './map.js';
 import { renderPopup } from './popup.js';
 import { getPosition, watchPosition } from './geo.js';
-import { adoptSyncCodeFromUrl, createPlace, isSyncEnabled, loadCachedPlaces, savePlaces, syncPlaces } from './places.js';
+import { LOGIN_URL, fetchAccount, signOut } from './account.js';
+import { addPlace, deletePlace, fetchPlaces, movePlace } from './places.js';
 import { ME, createPlacesBar, placePopup } from './placesBar.js';
 
 const REFRESH_MS = 60_000;
@@ -13,6 +14,7 @@ const state = {
   stations: [],
   generatedAt: null,
   filters: { freeOnly: false, fastOnly: false },
+  account: null, // {authEnabled, user}; null until loaded
   places: [],
   originId: ME, // where distances are measured from: ME (live location) or a place id
   cancelPick: null, // set while waiting for a tap on the map to add a place
@@ -23,6 +25,8 @@ const map = createMap(document.getElementById('map'), (station) => renderPopup(s
 const renderPlacesBar = createPlacesBar(document.getElementById('places'), {
   onSelect: selectOrigin,
   onAdd: togglePickMode,
+  onSignIn: () => location.assign(LOGIN_URL),
+  onAccount: confirmSignOut,
 });
 
 // ---- Stations -------------------------------------------------------------
@@ -86,22 +90,50 @@ function selectOrigin(id) {
   map.centerOn(currentOrigin());
 }
 
-// ---- Places ---------------------------------------------------------------
+// ---- Account --------------------------------------------------------------
+
+// Loads who is signed in and their places (on start and whenever the app returns to the foreground,
+// so edits made on other devices show up).
+async function loadAccount() {
+  try {
+    state.account = await fetchAccount();
+    state.places = state.account.user ? await fetchPlaces() : [];
+  } catch (err) {
+    showStatus(`Couldn't load your places: ${err.message}`, true);
+  }
+  if (!state.places.some((p) => p.id === state.originId)) state.originId = ME;
+  renderPlaces();
+}
+
+async function confirmSignOut() {
+  if (!confirm(`Signed in as ${state.account.user.email}. Sign out?`)) return;
+  await signOut();
+  state.originId = ME;
+  await loadAccount();
+}
+
+// ---- Places (each change is saved on the server straight away) -----------
 
 function renderPlaces() {
-  renderPlacesBar(state.places, state.originId, Boolean(state.cancelPick));
-  map.showPlaces(state.places, (place) => placePopup(place, removePlace), movePlace);
+  renderPlacesBar({
+    places: state.places,
+    activeId: state.originId,
+    picking: Boolean(state.cancelPick),
+    account: state.account,
+  });
+  map.showPlaces(state.places, (place) => placePopup(place, removePlace), onPlaceDragged);
 }
 
 // "+" starts pick mode: the next tap on the map becomes the place. Tapping it again cancels.
 function togglePickMode() {
   if (state.cancelPick) return stopPicking();
-  state.cancelPick = map.pickPoint((point) => {
+  state.cancelPick = map.pickPoint(async (point) => {
     stopPicking();
     const name = prompt('Name for this place (e.g. Home, Work):')?.trim();
     if (!name) return;
-    const place = createPlace(name, point);
-    updatePlaces([...state.places, place]);
+    const place = await saving(() => addPlace(name, point));
+    if (!place) return;
+    state.places = [...state.places, place];
     selectOrigin(place.id);
   });
   showStatus('Tap the map where the place is');
@@ -115,31 +147,27 @@ function stopPicking() {
   if (state.generatedAt) render(); // restore the normal status line
 }
 
-function movePlace(place, point) {
-  updatePlaces(state.places.map((p) => (p.id === place.id ? createPlace(p.name, point, p.id) : p)));
+async function onPlaceDragged(place, point) {
+  const moved = await saving(() => movePlace(place.id, point));
+  if (moved) state.places = state.places.map((p) => (p.id === moved.id ? moved : p));
+  renderPlaces(); // on failure this puts the marker back where it was
 }
 
-function removePlace(place) {
+async function removePlace(place) {
   if (!confirm(`Remove "${place.name}"?`)) return;
+  if ((await saving(() => deletePlace(place.id))) === undefined) return;
+  state.places = state.places.filter((p) => p.id !== place.id);
   if (state.originId === place.id) state.originId = ME;
-  updatePlaces(state.places.filter((p) => p.id !== place.id));
-}
-
-function updatePlaces(places) {
-  state.places = places;
   renderPlaces();
-  savePlaces(places).catch((err) => showStatus(`Places saved on this device only: ${err.message}`, true));
 }
 
-// Pulls places changed on other devices (on start and whenever the app comes back to the foreground).
-async function pullPlaces() {
-  if (!isSyncEnabled()) return;
+// Runs a server call; on failure shows the error and returns undefined.
+async function saving(call) {
   try {
-    state.places = await syncPlaces();
-    if (!state.places.some((p) => p.id === state.originId)) state.originId = ME;
-    renderPlaces();
+    return await call();
   } catch (err) {
-    showStatus(`Couldn't sync places: ${err.message}`, true);
+    showStatus(`Couldn't save: ${err.message}`, true);
+    return undefined;
   }
 }
 
@@ -167,16 +195,14 @@ function locateMe() {
 
 // ---- Start ----------------------------------------------------------------
 
-adoptSyncCodeFromUrl();
-state.places = loadCachedPlaces();
 setupFilters();
 renderPlaces();
-pullPlaces();
+loadAccount();
 startLocation(false); // quiet on load: no location is fine
 refresh();
 setInterval(() => !document.hidden && refresh(), REFRESH_MS);
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) return;
   refresh();
-  pullPlaces();
+  loadAccount();
 });

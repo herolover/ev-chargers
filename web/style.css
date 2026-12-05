@@ -70,6 +70,7 @@ body { background: #e5e7eb; }
 }
 .places .chip { flex: none; }
 .chip-add { font-weight: 600; }
+.chip-account { width: 36px; padding: 8px 0; font-weight: 600; color: #fff; background: var(--fast); }
 #map.picking { cursor: crosshair; }
 
 .place-pin {

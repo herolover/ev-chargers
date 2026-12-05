@@ -1,7 +1,7 @@
 FROM python:3.13-alpine
 
 WORKDIR /app
-COPY server.py aggregator.py model.py places_store.py ./
+COPY server.py aggregator.py model.py db.py auth.py places_repo.py ./
 COPY sources ./sources
 COPY web ./web
 

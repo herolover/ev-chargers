@@ -1,97 +1,125 @@
-"""Serves the web app, the combined charger data (/api/stations) and synced places (/api/places).
+"""Serves the web app, the combined charger data and the signed-in user's places.
 
-The sources (see sources/) come in different formats and most send no CORS headers,
-so the server fetches and normalises them; the browser gets one compact file.
-Standard library only.
+Routes:
+  GET    /api/stations          charger data (public; see model.py)
+  GET    /api/me                {"authEnabled": bool, "user": {email, name} | null}
+  GET    /api/places            the user's places              (signed in)
+  POST   /api/places            add  {name, lat, lon}          (signed in)
+  PATCH  /api/places/<id>       change {name?, lat?, lon?}     (signed in)
+  DELETE /api/places/<id>       remove                         (signed in)
+  GET    /auth/login            -> Google sign-in
+  GET    /auth/callback         <- Google sign-in result
+  POST   /auth/logout
+  everything else: static files from web/
 
 Run: python3 server.py         -> http://localhost:8000
-     python3 server.py --lan   -> https://<your-ip>:8000 for phones on your Wi-Fi
+     python3 server.py --lan   -> https://<your-ip>:8000 for phones on your Wi-Fi (no sign-in)
 
 Settings (flags or environment variables):
-  --host / HOST                        interface to listen on (default 127.0.0.1)
-  --port / PORT                        port (default 8000)
-  --refresh / REFRESH_SECONDS          how often to refresh the charger data (default 600)
-  SYNC_KEY                             secret code for syncing saved places between devices;
-                                       place sync is disabled when unset
+  --host / HOST                  interface to listen on (default 127.0.0.1)
+  --port / PORT                  port (default 8000)
+  --refresh / REFRESH_SECONDS    how often to refresh the charger data (default 600)
+  GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET   Google OAuth client; sign-in is disabled when unset
+  PUBLIC_URL                     the site's address, for Google's redirect (default http://localhost:<port>)
+  ALLOWED_EMAILS                 optional comma-separated list of who may sign in (default: anyone)
 """
 import argparse
+import json
 import os
+import re
 import socket
 import ssl
 import subprocess
 from functools import partial
+from http.cookies import SimpleCookie
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import sources
 from aggregator import Aggregator
-from places_store import MAX_BODY_BYTES, InvalidPlaces, PlacesStore
+from auth import SESSION_SECONDS, AuthError, GoogleAuth
+from db import Database
+from places_repo import InvalidPlace, PlacesRepo
 
 ROOT = Path(__file__).parent
 WEB_DIR = ROOT / "web"
 CACHE_DIR = ROOT / ".cache"  # downloaded data: safe to delete
-DATA_DIR = ROOT / "data"  # user data (synced places): keep
+DATA_DIR = ROOT / "data"  # user data (accounts, places): keep and back up
+SESSION_COOKIE = "session"
+LOGIN_COOKIE = "login"  # holds the sign-in state for the few minutes a Google sign-in takes
+MAX_JSON_BYTES = 4096
+PLACE_PATH = re.compile(r"^/api/places/(\d+)$")
 
 
 class Handler(SimpleHTTPRequestHandler):
-    data = None  # Aggregator, set in main()
-    places = None  # PlacesStore, or None when place sync is disabled
+    # Set in main()
+    stations = None  # Aggregator
+    auth = None  # GoogleAuth, or None when sign-in isn't configured
+    places = None  # PlacesRepo
+    secure_cookies = False
+
+    # ---- Routing -------------------------------------------------------------
 
     def do_GET(self):
-        if self.path == "/api/stations":
+        path, _, query = self.path.partition("?")
+        if path == "/api/stations":
             self.send_stations()
-        elif self.path == "/api/places":
-            self.handle_places(write=False)
+        elif path == "/api/me":
+            user = self.current_user()
+            self.send_json(200, {"authEnabled": self.auth is not None, "user": user and _public(user)})
+        elif path == "/api/places":
+            self.with_user(lambda user: self.send_json(200, self.places.list(user["id"])))
+        elif path == "/auth/login":
+            self.login()
+        elif path == "/auth/callback":
+            self.login_callback(query)
         else:
             super().do_GET()
 
-    def do_PUT(self):
+    def do_POST(self):
         if self.path == "/api/places":
-            self.handle_places(write=True)
+            self.with_user(lambda user: self.send_json(201, self.places.create(user["id"], self.read_json())), write=True)
+        elif self.path == "/auth/logout":
+            self.logout()
         else:
-            self.send_error(405)
+            self.send_error(404)
 
-    def handle_places(self, write):
-        if self.places is None:
-            self.send_error(404, "Place sync is not enabled on this server")
-            return
-        if not self.places.authorized(self.bearer_token()):
-            self.send_error(401, "Wrong or missing sync code")
-            return
-        if write:
-            try:
-                length = int(self.headers.get("Content-Length", 0))
-                if length > MAX_BODY_BYTES:
-                    self.send_error(413, "Too many places")
-                    return
-                self.places.write(self.rfile.read(length))
-            except (ValueError, InvalidPlaces) as err:
-                self.send_error(400, f"Invalid places: {err}")
-                return
-        body = self.places.read()
-        self.send_response(200)
-        self.send_header("Content-Type", "application/json")
-        self.send_header("Content-Length", str(len(body)))
-        self.send_header("Cache-Control", "no-store")  # personal data: never cache
-        self.end_headers()
-        self.wfile.write(body)
+    def do_PATCH(self):
+        match = PLACE_PATH.match(self.path)
+        if not match:
+            return self.send_error(404)
+        place_id = int(match[1])
 
-    def bearer_token(self):
-        scheme, _, token = self.headers.get("Authorization", "").partition(" ")
-        return token if scheme == "Bearer" else ""
+        def update(user):
+            place = self.places.update(user["id"], place_id, self.read_json())
+            self.send_json(200, place) if place else self.send_json(404, {"error": "No such place"})
+
+        self.with_user(update, write=True)
+
+    def do_DELETE(self):
+        match = PLACE_PATH.match(self.path)
+        if not match:
+            return self.send_error(404)
+        place_id = int(match[1])
+
+        def delete(user):
+            self.send_response(204 if self.places.delete(user["id"], place_id) else 404)
+            self.end_headers()
+
+        self.with_user(delete)
+
+    # ---- Charger data -------------------------------------------------------------
 
     def send_stations(self):
         try:
-            body, mtime = self.data.read()
+            body, mtime = self.stations.read()
         except OSError:
-            self.send_error(503, "Charger data not downloaded yet, try again shortly")
-            return
+            return self.send_error(503, "Charger data not downloaded yet, try again shortly")
         etag = f'"{int(mtime)}"'
         if self.headers.get("If-None-Match") == etag:
             self.send_response(304)  # client already has this version: skip the download
             self.send_header("ETag", etag)
-            self.end_headers()
-            return
+            return self.end_headers()
         self.send_response(200)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Encoding", "gzip")  # browser decompresses for us
@@ -100,6 +128,99 @@ class Handler(SimpleHTTPRequestHandler):
         self.send_header("ETag", etag)
         self.end_headers()
         self.wfile.write(body)
+
+    # ---- Sign-in ------------------------------------------------------------------
+
+    def login(self):
+        if self.auth is None:
+            return self.send_error(404, "Sign-in isn't configured on this server")
+        url, login_state = self.auth.start_login()
+        self.redirect(url, cookies=[self.cookie(LOGIN_COOKIE, login_state, max_age=600)])
+
+    def login_callback(self, query):
+        if self.auth is None:
+            return self.send_error(404, "Sign-in isn't configured on this server")
+        try:
+            token = self.auth.finish_login(query, self.cookies().get(LOGIN_COOKIE))
+        except AuthError as err:
+            return self.send_error(400, str(err))
+        self.redirect("/", cookies=[
+            self.cookie(LOGIN_COOKIE, "", max_age=0),
+            self.cookie(SESSION_COOKIE, token, max_age=SESSION_SECONDS),
+        ])
+
+    def logout(self):
+        if self.auth:
+            self.auth.end_session(self.cookies().get(SESSION_COOKIE))
+        self.send_response(204)
+        self.send_header("Set-Cookie", self.cookie(SESSION_COOKIE, "", max_age=0))
+        self.end_headers()
+
+    def current_user(self):
+        return self.auth and self.auth.user_for_session(self.cookies().get(SESSION_COOKIE))
+
+    def with_user(self, action, write=False):
+        """Runs action(user) for a signed-in user; handles auth, CSRF and validation errors.
+
+        Writes must be JSON: a form on another site can't send that, which blocks CSRF
+        on top of the SameSite cookie.
+        """
+        if write and self.headers.get("Content-Type", "").split(";")[0] != "application/json":
+            return self.send_json(415, {"error": "Expected JSON"})
+        user = self.current_user()
+        if not user:
+            return self.send_json(401, {"error": "Please sign in"})
+        try:
+            action(user)
+        except InvalidPlace as err:
+            self.send_json(400, {"error": str(err)})
+
+    # ---- HTTP helpers ---------------------------------------------------------------
+
+    def read_json(self):
+        length = int(self.headers.get("Content-Length") or 0)
+        if length > MAX_JSON_BYTES:
+            raise InvalidPlace("request too large")
+        try:
+            value = json.loads(self.rfile.read(length) or b"{}")
+        except ValueError as err:
+            raise InvalidPlace("invalid JSON") from err
+        if not isinstance(value, dict):
+            raise InvalidPlace("expected a JSON object")
+        return value
+
+    def send_json(self, status, value):
+        body = json.dumps(value).encode()
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")  # personal data: never cache
+        self.end_headers()
+        self.wfile.write(body)
+
+    def redirect(self, location, cookies=()):
+        self.send_response(302)
+        self.send_header("Location", location)
+        for cookie in cookies:
+            self.send_header("Set-Cookie", cookie)
+        self.end_headers()
+
+    def cookies(self):
+        jar = SimpleCookie(self.headers.get("Cookie", ""))
+        return {name: morsel.value for name, morsel in jar.items()}
+
+    def cookie(self, name, value, max_age):
+        # HttpOnly: invisible to page scripts. SameSite=Lax: not sent with cross-site requests.
+        secure = "; Secure" if self.secure_cookies else ""
+        return f"{name}={value}; Path=/; Max-Age={max_age}; HttpOnly; SameSite=Lax{secure}"
+
+    def log_message(self, format, *args):
+        # Drop query strings from access logs: the sign-in callback carries a one-time code.
+        super().log_message(format, *(re.sub(r"\?\S*", "", arg) if isinstance(arg, str) else arg for arg in args))
+
+
+def _public(user):
+    return {"email": user["email"], "name": user["name"]}
 
 
 def lan_ip():
@@ -134,10 +255,16 @@ def main():
     parser.add_argument("--lan", action="store_true", help="serve HTTPS on your local network")
     args = parser.parse_args()
 
-    Handler.data = Aggregator(sources.ALL, CACHE_DIR, args.refresh)
-    Handler.data.start()
-    if env("SYNC_KEY"):
-        Handler.places = PlacesStore(DATA_DIR / "places.json", env("SYNC_KEY"))
+    Handler.stations = Aggregator(sources.ALL, CACHE_DIR, args.refresh)
+    Handler.stations.start()
+
+    db = Database(DATA_DIR / "app.db")
+    Handler.places = PlacesRepo(db)
+    public_url = env("PUBLIC_URL", f"http://localhost:{args.port}")
+    Handler.secure_cookies = public_url.startswith("https://")
+    if env("GOOGLE_CLIENT_ID") and env("GOOGLE_CLIENT_SECRET"):
+        allowed = env("ALLOWED_EMAILS", "").split(",")
+        Handler.auth = GoogleAuth(db, env("GOOGLE_CLIENT_ID"), env("GOOGLE_CLIENT_SECRET"), public_url, allowed)
 
     host = "0.0.0.0" if args.lan else args.host
     server = ThreadingHTTPServer((host, args.port), partial(Handler, directory=WEB_DIR))
@@ -149,6 +276,7 @@ def main():
         print(f"Open https://{ip}:{args.port} on your phone (accept the certificate warning once)", flush=True)
     else:
         print(f"Serving on http://{host}:{args.port}, refreshing data every {args.refresh}s", flush=True)
+    print(f"Sign-in: {'enabled, redirect URI ' + Handler.auth.redirect_uri if Handler.auth else 'disabled'}", flush=True)
     server.serve_forever()
 
 
