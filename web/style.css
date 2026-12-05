@@ -54,21 +54,37 @@ body { background: #e5e7eb; }
 }
 .status.error { color: var(--busy); }
 
-.locate {
+/* Places bar: "Me", saved places, "+". Scrolls sideways when there are many. */
+.places {
   position: absolute;
-  right: 10px;
-  bottom: calc(100px + env(safe-area-inset-bottom));
+  left: 16px;
+  right: 60px; /* room for the zoom buttons */
+  bottom: calc(28px + env(safe-area-inset-bottom));
   z-index: 1000;
-  width: 44px;
-  height: 44px;
-  border: 0;
-  border-radius: 50%;
-  font-size: 22px;
-  background: var(--surface);
-  color: var(--fast);
-  box-shadow: var(--shadow);
-  cursor: pointer;
+  display: flex;
+  gap: 8px;
+  overflow-x: auto;
+  padding: 4px 4px 8px; /* keeps chip shadows visible inside the scroll area */
+  margin: -4px -4px -8px;
+  scrollbar-width: none;
 }
+.places .chip { flex: none; }
+.chip-add { font-weight: 600; }
+
+.place-pin {
+  transform: translate(-50%, -50%);
+  display: inline-block;
+  white-space: nowrap;
+  padding: 3px 9px;
+  border-radius: 8px;
+  font-size: 12px;
+  font-weight: 600;
+  color: #fff;
+  background: var(--text);
+  border: 2px solid #fff;
+  box-shadow: 0 1px 4px rgb(0 0 0 / 0.35);
+}
+.place-popup { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 
 /* Station pins: "free/total", coloured by whether anything is free */
 .pin, .cluster {
@@ -101,7 +117,12 @@ body { background: #e5e7eb; }
 .badge-free { background: var(--free); }
 .badge-busy { background: var(--busy); }
 .popup-actions { display: flex; gap: 8px; }
-.popup-actions .button {
+.button {
+  border: 0;
+  font-family: inherit;
+  cursor: pointer;
+}
+.popup-actions .button, .button-danger {
   flex: 1;
   white-space: nowrap;
   padding: 9px 12px;
@@ -114,3 +135,4 @@ body { background: #e5e7eb; }
   background: #f3f4f6;
 }
 .popup-actions .button-primary { color: #fff; background: var(--fast); }
+.button-danger { color: var(--busy); }

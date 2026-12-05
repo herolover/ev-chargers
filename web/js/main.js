@@ -1,8 +1,10 @@
-// Wires data, map, filters and location together.
+// Wires data, map, filters, places and location together.
 import { DataNotReadyError, fetchStations } from './api.js';
 import { createMap } from './map.js';
 import { renderPopup } from './popup.js';
 import { getPosition, watchPosition } from './geo.js';
+import { createPlace, loadPlaces, savePlaces } from './places.js';
+import { ME, createPlacesBar, placePopup } from './placesBar.js';
 
 const REFRESH_MS = 60_000;
 const NOT_READY_RETRY_MS = 10_000;
@@ -11,10 +13,18 @@ const state = {
   stations: [],
   generatedAt: null,
   filters: { freeOnly: false, fastOnly: false },
+  places: loadPlaces(),
+  originId: ME, // where distances are measured from: ME (live location) or a place id
 };
 
 const statusEl = document.getElementById('status');
-const map = createMap(document.getElementById('map'), (station) => renderPopup(station, getPosition()));
+const map = createMap(document.getElementById('map'), (station) => renderPopup(station, currentOrigin()));
+const renderPlacesBar = createPlacesBar(document.getElementById('places'), {
+  onSelect: selectOrigin,
+  onAdd: addPlace,
+});
+
+// ---- Stations -------------------------------------------------------------
 
 function visibleStations() {
   const { freeOnly, fastOnly } = state.filters;
@@ -57,30 +67,78 @@ function setupFilters() {
   }
 }
 
-// Location is optional: without it the map works, just without distances.
-function setupLocation() {
-  let centerOnNextFix = true;
-  const start = (reportErrors) =>
-    watchPosition(
-      (position) => {
-        map.showUser(position);
-        if (centerOnNextFix) map.centerOn(position);
-        centerOnNextFix = false;
-      },
-      (message) => reportErrors && showStatus(message, true),
-    );
+// ---- Origin: live location or a saved place -------------------------------
 
-  document.getElementById('locate').addEventListener('click', () => {
+function currentOrigin() {
+  if (state.originId === ME) {
     const position = getPosition();
-    if (position) return map.centerOn(position);
-    centerOnNextFix = true;
-    start(true); // retry from a tap: Safari may only prompt after a user gesture
-  });
-  start(false); // quiet on load: no location is fine
+    return position && { ...position, name: null };
+  }
+  const place = state.places.find((p) => p.id === state.originId);
+  return place && { lat: place.lat, lon: place.lon, name: place.name };
 }
 
+function selectOrigin(id) {
+  state.originId = id;
+  renderPlaces();
+  if (id === ME) return locateMe();
+  map.centerOn(currentOrigin());
+}
+
+// ---- Places ---------------------------------------------------------------
+
+function renderPlaces() {
+  renderPlacesBar(state.places, state.originId);
+  map.showPlaces(state.places, (place) => placePopup(place, removePlace));
+}
+
+function addPlace() {
+  const name = prompt('Save the centre of the map as a place. Name:')?.trim();
+  if (!name) return;
+  const place = createPlace(name, map.center());
+  updatePlaces([...state.places, place]);
+  selectOrigin(place.id);
+}
+
+function removePlace(place) {
+  if (!confirm(`Remove "${place.name}"?`)) return;
+  if (state.originId === place.id) state.originId = ME;
+  updatePlaces(state.places.filter((p) => p.id !== place.id));
+}
+
+function updatePlaces(places) {
+  state.places = places;
+  if (!savePlaces(places)) showStatus("Couldn't save places: browser storage is blocked", true);
+  renderPlaces();
+}
+
+// ---- Live location (optional: without it the map works, just without "Me") --
+
+let centerOnNextFix = true;
+
+function startLocation(reportErrors) {
+  watchPosition(
+    (position) => {
+      map.showUser(position);
+      if (centerOnNextFix && state.originId === ME) map.centerOn(position);
+      centerOnNextFix = false;
+    },
+    (message) => reportErrors && showStatus(message, true),
+  );
+}
+
+function locateMe() {
+  const position = getPosition();
+  if (position) return map.centerOn(position);
+  centerOnNextFix = true;
+  startLocation(true); // retry from a tap: Safari may only prompt after a user gesture
+}
+
+// ---- Start ----------------------------------------------------------------
+
 setupFilters();
-setupLocation();
+renderPlaces();
+startLocation(false); // quiet on load: no location is fine
 refresh();
 setInterval(() => !document.hidden && refresh(), REFRESH_MS);
 document.addEventListener('visibilitychange', () => !document.hidden && refresh());

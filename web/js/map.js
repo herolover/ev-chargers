@@ -1,10 +1,11 @@
-// Leaflet map: station markers in clusters, plus the user's location dot.
+// Leaflet map: station markers in clusters, saved places, and the user's location dot.
 /* global L */
+import { escapeHtml } from './html.js';
 
 const COVERED_AREA = [[49.4, 3.3], [53.6, 7.3]]; // Netherlands + Luxembourg
 const USER_ZOOM = 15;
-// Keep popups clear of the floating toolbar (top) and buttons (bottom right).
-const POPUP_OPTIONS = { autoPanPaddingTopLeft: [16, 110], autoPanPaddingBottomRight: [70, 16] };
+// Keep popups clear of the floating toolbar (top) and places bar + zoom buttons (bottom).
+const POPUP_OPTIONS = { autoPanPaddingTopLeft: [16, 110], autoPanPaddingBottomRight: [70, 80] };
 
 export function createMap(element, popupContent) {
   const map = L.map(element, { zoomControl: false }).fitBounds(COVERED_AREA);
@@ -23,6 +24,7 @@ export function createMap(element, popupContent) {
   }).addTo(map);
 
   const markers = new Map(); // station id -> marker
+  const placesLayer = L.layerGroup().addTo(map);
   let userMarker = null;
 
   // Syncs markers with the given stations, keeping existing markers (and open popups).
@@ -68,11 +70,27 @@ export function createMap(element, popupContent) {
     else userMarker = L.marker([lat, lon], { icon: divIcon('<div class="user-dot"></div>'), interactive: false, zIndexOffset: 1000 }).addTo(map);
   }
 
+  // placePopup(place) returns the popup content for a place marker.
+  function showPlaces(places, placePopup) {
+    placesLayer.clearLayers();
+    for (const place of places) {
+      const icon = divIcon(`<div class="place-pin">${escapeHtml(place.name)}</div>`);
+      L.marker([place.lat, place.lon], { icon, zIndexOffset: 900 })
+        .bindPopup(() => placePopup(place), POPUP_OPTIONS)
+        .addTo(placesLayer);
+    }
+  }
+
   function centerOn({ lat, lon }) {
     map.setView([lat, lon], Math.max(map.getZoom(), USER_ZOOM));
   }
 
-  return { render, showUser, centerOn };
+  function center() {
+    const { lat, lng } = map.getCenter();
+    return { lat, lon: lng };
+  }
+
+  return { render, showUser, showPlaces, centerOn, center };
 }
 
 function stationIcon(station) {

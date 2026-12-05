@@ -39,7 +39,10 @@ sources/eco_movement.py  LU  Eco-Movement (national AP)   DATEX II ┘
   - `js/map.js`: map, clustered markers, user location dot
   - `js/popup.js`: station popup (free count, distance, last update, Google Maps / Route)
   - `js/geo.js`: geolocation and distance
-  - `js/main.js`: wires it together: filters, location, polling every 60 s
+  - `js/places.js`: saved places (Home, Work…), stored only in the browser (`localStorage`), never on the server
+  - `js/placesBar.js`: the bottom bar (Me, places, +) and the place marker popup
+  - `js/html.js`: HTML escaping
+  - `js/main.js`: wires it together: filters, places, distance origin, location, polling every 60 s
 
 The sources are published as open data with no stated rate limits. One download per source every 10 minutes
 (144 a day) is far below any reasonable fair use. NDW itself regenerates its file every minute.
@@ -61,6 +64,8 @@ cd ~/docker-compose/ev-chargers && sudo docker compose pull && sudo docker compo
 
 - Pins show `free/total` sockets. Green means at least one is free, red means none are. ⚡ marks DC fast charging.
 - Clusters show the number of free sockets inside them. Red means none, amber means under 25 %, green means more.
+- The bottom bar switches where distances are measured from: **Me** (live location) or a saved place
+  ("350 m from Work"). **+** saves the current map centre as a place. Tap a place's marker to remove it.
 - "Updated" in a popup is the last status change the operator reported. A long time can be normal for a street
   charger, but not for a busy fast-charging hub.
 
