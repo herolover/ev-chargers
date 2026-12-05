@@ -21,7 +21,6 @@ services:
     read_only: true # only the two volumes above (and /tmp) are writable
     tmpfs: /tmp
     cap_drop: [ALL]
-    security_opt: [no-new-privileges:true]
 
 volumes:
   cache:
