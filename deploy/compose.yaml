@@ -13,6 +13,15 @@ services:
       - ./data:/app/data # app.db (accounts, places): your data, back it up with the folder
     networks:
       - web # shared with Caddy
+    # Hardening: even under a flood this container can't starve the other homelab services,
+    # and a compromised process can't change its own code or gain privileges.
+    mem_limit: 768m # a feed refresh peaks around 300 MB
+    cpus: 1.0
+    pids_limit: 128 # also caps threads; the app itself serves at most 64 requests at once
+    read_only: true # only the two volumes above (and /tmp) are writable
+    tmpfs: /tmp
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
 
 volumes:
   cache:

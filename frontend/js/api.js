@@ -28,6 +28,7 @@ export async function fetchStations() {
   // 'no-cache' revalidates with the server's ETag: unchanged data costs a tiny 304, not a re-download.
   const res = await fetch(STATIONS_URL, { cache: 'no-cache' });
   if (res.status === 503) throw new DataNotReadyError();
+  if (res.status === 429) throw new Error('too many downloads from your network, retrying in a minute');
   if (!res.ok) throw new Error(`Data request failed (${res.status})`);
   const document = await res.json();
   if (document.version !== PROTOCOL_VERSION) {

@@ -21,6 +21,7 @@ Settings: `--refresh` / `REFRESH_SECONDS` (how often the feeds are downloaded, d
 ```
 backend/                  Python, standard library only
   server.py               HTTP routes and startup (the docstring lists every route)
+  ratelimit.py            per-client rate limiting
   stations/               charger availability
     feeds/                one adapter per external charging-data feed
       ndw.py              NL  NDW (national access point)  GeoJSON
@@ -50,6 +51,7 @@ feeds/ndw.py  feeds/chargy.py  feeds/eco_movement.py ─> Station ─> aggregato
   point knows which feed a station came from.
 - **`stations/feeds/`**: one adapter per feed. Each has `NAME` and `fetch() -> list[Station]`. To add a feed,
   write a module and add it to `feeds.ALL`.
+- **`ratelimit.py`**: per-client token buckets (see *Abuse protection*).
 - **`stations/aggregator.py`**: refreshes all feeds in the background every `REFRESH_SECONDS` and combines them
   into one gzipped document. Each feed's last good result is cached on its own, so a failing feed keeps its
   previous data and never affects the others.
@@ -112,6 +114,25 @@ Security:
 - **Disk:** at most 50 places per user and 4 KB per request. `ALLOWED_EMAILS` limits who can create an
   account at all.
 - **Logs:** access logs drop query strings, so the one-time sign-in code isn't logged.
+
+## Abuse protection
+
+The site is public, so the server limits how much any one client can cost it (`backend/ratelimit.py`,
+the limits are at the top of `backend/server.py`):
+
+- **Per IP:** 120 requests burst, then 2/s. Full 2.7 MB charger downloads: 6 burst, then 1 every 2 minutes;
+  "unchanged" (304) replies don't count. Sign-in steps: 10 burst, then 1/min. Over the limit → `429` with
+  `Retry-After`. The client IP comes from Caddy's `X-Forwarded-For`; the container publishes no ports, so only
+  Caddy can reach it.
+- **Concurrency:** at most 64 requests at once (extra connections are closed), 30 s socket timeout.
+- **Memory:** the charger snapshot is read once per refresh and shared by all requests.
+- **Headers:** Content-Security-Policy, `X-Frame-Options: DENY`, `nosniff`, HSTS, a generic `Server` header,
+  and no directory listings. CDN scripts carry integrity hashes.
+- **Container** (`deploy/compose.yaml`): memory, CPU and process limits, read-only filesystem, no capabilities,
+  `no-new-privileges`.
+
+These limits stop single sources of junk traffic. A distributed flood (many IPs) has to be stopped before it
+reaches your connection, e.g. by putting the site behind Cloudflare's proxy.
 
 ## Reading the map
 

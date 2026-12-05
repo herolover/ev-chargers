@@ -30,6 +30,7 @@ import re
 import socket
 import ssl
 import subprocess
+import threading
 from functools import partial
 from http.cookies import SimpleCookie
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
@@ -38,6 +39,7 @@ from pathlib import Path
 from accounts.auth import SESSION_SECONDS, AuthError, GoogleAuth
 from accounts.db import Database
 from accounts.places import InvalidPlace, PlacesRepo
+from ratelimit import RateLimiter
 from stations import feeds
 from stations.aggregator import Aggregator
 
@@ -50,6 +52,30 @@ LOGIN_COOKIE = "login"  # holds the sign-in state for the few minutes a Google s
 MAX_JSON_BYTES = 4096
 PLACE_PATH = re.compile(r"^/api/places/(\d+)$")
 
+# ---- Abuse protection (everything is per client IP) ----
+MAX_CONCURRENT_REQUESTS = 64  # more than this at once: extra connections are closed straight away
+REQUEST_TIMEOUT_SECONDS = 30  # a connection that stalls this long is dropped (slow-loris)
+REQUESTS = RateLimiter(burst=120, per_second=2)  # any request; a page load is ~10
+DOWNLOADS = RateLimiter(burst=6, per_second=1 / 120)  # full 2.7 MB charger snapshots (304s are free)
+LOGINS = RateLimiter(burst=10, per_second=1 / 60)  # sign-in steps: each callback calls Google
+
+SECURITY_HEADERS = {
+    "Content-Security-Policy": "; ".join([
+        "default-src 'self'",
+        "script-src 'self' https://cdnjs.cloudflare.com",
+        "style-src 'self' 'unsafe-inline' https://cdnjs.cloudflare.com",  # Leaflet sets inline styles
+        "img-src 'self' data: https://tile.openstreetmap.org https://cdnjs.cloudflare.com",
+        "connect-src 'self'",
+        "frame-ancestors 'none'",
+        "base-uri 'none'",
+        "form-action 'self'",
+    ]),
+    "X-Content-Type-Options": "nosniff",
+    "X-Frame-Options": "DENY",
+    "Referrer-Policy": "same-origin",
+    "Strict-Transport-Security": "max-age=31536000",
+}
+
 
 class Handler(SimpleHTTPRequestHandler):
     # Set in main()
@@ -57,6 +83,19 @@ class Handler(SimpleHTTPRequestHandler):
     auth = None  # GoogleAuth, or None when sign-in isn't configured
     places = None  # PlacesRepo
     secure_cookies = False
+
+    server_version = "ev-chargers"  # don't advertise the Python version
+    sys_version = ""
+    timeout = REQUEST_TIMEOUT_SECONDS
+
+    def parse_request(self):
+        """Runs before every route: refuses clients over their request budget."""
+        if not super().parse_request():
+            return False
+        if not REQUESTS.allow(self.client_ip()):
+            self.too_many_requests(REQUESTS)
+            return False
+        return True
 
     # ---- Routing -------------------------------------------------------------
 
@@ -69,6 +108,8 @@ class Handler(SimpleHTTPRequestHandler):
             self.send_json(200, {"authEnabled": self.auth is not None, "user": user and _public(user)})
         elif path == "/api/places":
             self.with_user(lambda user: self.send_json(200, self.places.list(user["id"])))
+        elif path in ("/auth/login", "/auth/callback") and not LOGINS.allow(self.client_ip()):
+            self.too_many_requests(LOGINS)
         elif path == "/auth/login":
             self.login()
         elif path == "/auth/callback":
@@ -120,6 +161,8 @@ class Handler(SimpleHTTPRequestHandler):
             self.send_response(304)  # client already has this version: skip the download
             self.send_header("ETag", etag)
             return self.end_headers()
+        if not DOWNLOADS.allow(self.client_ip()):
+            return self.too_many_requests(DOWNLOADS)
         self.send_response(200)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Encoding", "gzip")  # browser decompresses for us
@@ -177,6 +220,29 @@ class Handler(SimpleHTTPRequestHandler):
 
     # ---- HTTP helpers ---------------------------------------------------------------
 
+    def client_ip(self):
+        # Behind Caddy the socket peer is Caddy; it puts the real client last in X-Forwarded-For.
+        # Only Caddy can reach the container (no published ports), so the header can be trusted.
+        forwarded = self.headers.get("X-Forwarded-For") if self.headers else None
+        return forwarded.split(",")[-1].strip() if forwarded else self.client_address[0]
+
+    def too_many_requests(self, limiter):
+        self.send_response(429)
+        self.send_header("Retry-After", str(limiter.retry_after(self.client_ip())))
+        self.send_header("Content-Length", "0")
+        self.send_header("Connection", "close")
+        self.close_connection = True
+        self.end_headers()
+
+    def end_headers(self):
+        for name, value in SECURITY_HEADERS.items():
+            self.send_header(name, value)
+        super().end_headers()
+
+    def list_directory(self, path):
+        self.send_error(404)  # never show folder contents
+        return None
+
     def read_json(self):
         length = int(self.headers.get("Content-Length") or 0)
         if length > MAX_JSON_BYTES:
@@ -217,6 +283,30 @@ class Handler(SimpleHTTPRequestHandler):
     def log_message(self, format, *args):
         # Drop query strings from access logs: the sign-in callback carries a one-time code.
         super().log_message(format, *(re.sub(r"\?\S*", "", arg) if isinstance(arg, str) else arg for arg in args))
+
+
+class BoundedThreadingHTTPServer(ThreadingHTTPServer):
+    """A thread per connection, but never more than MAX_CONCURRENT_REQUESTS at once."""
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.slots = threading.BoundedSemaphore(MAX_CONCURRENT_REQUESTS)
+
+    def process_request(self, request, client_address):
+        if not self.slots.acquire(blocking=False):
+            self.shutdown_request(request)  # overloaded: drop instead of queueing without limit
+            return
+        try:
+            super().process_request(request, client_address)
+        except Exception:
+            self.slots.release()
+            raise
+
+    def process_request_thread(self, request, client_address):
+        try:
+            super().process_request_thread(request, client_address)
+        finally:
+            self.slots.release()
 
 
 def _public(user):
@@ -267,7 +357,7 @@ def main():
         Handler.auth = GoogleAuth(db, env("GOOGLE_CLIENT_ID"), env("GOOGLE_CLIENT_SECRET"), public_url, allowed)
 
     host = "0.0.0.0" if args.lan else args.host
-    server = ThreadingHTTPServer((host, args.port), partial(Handler, directory=WEB_DIR))
+    server = BoundedThreadingHTTPServer((host, args.port), partial(Handler, directory=WEB_DIR))
     if args.lan:
         ip = lan_ip()
         context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)

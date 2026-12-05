@@ -8,6 +8,6 @@ COPY frontend ./frontend
 RUN adduser -D -H -u 1000 app && mkdir .cache data && chown app .cache data
 USER app
 
-ENV HOST=0.0.0.0 PORT=8000 REFRESH_SECONDS=600 PYTHONUNBUFFERED=1
+ENV HOST=0.0.0.0 PORT=8000 REFRESH_SECONDS=600 PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
 EXPOSE 8000
 CMD ["python", "backend/server.py"]

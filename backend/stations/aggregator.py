@@ -19,6 +19,7 @@ class Aggregator:
     def __init__(self, feeds, cache_dir, interval):
         self.feeds, self.cache_dir, self.interval = feeds, cache_dir, interval
         self.output = cache_dir / "stations.json.gz"
+        self._loaded = (None, None)  # (body, mtime): one shared in-memory copy for all requests
 
     def start(self):
         threading.Thread(target=self._refresh_forever, daemon=True).start()
@@ -26,7 +27,11 @@ class Aggregator:
     def read(self):
         """Returns (gzipped protocol document, file mtime). Raises OSError if not built yet."""
         mtime = self.output.stat().st_mtime
-        return self.output.read_bytes(), mtime
+        body, loaded_mtime = self._loaded
+        if loaded_mtime != mtime:  # reload only after a refresh, not on every request
+            body = self.output.read_bytes()
+            self._loaded = (body, mtime)
+        return body, mtime
 
     def _age(self):
         return time.time() - self.output.stat().st_mtime if self.output.exists() else float("inf")
