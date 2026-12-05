@@ -1,10 +1,11 @@
 // Wires data, map, filters and location together.
-import { fetchStations } from './api.js';
+import { DataNotReadyError, fetchStations } from './api.js';
 import { createMap } from './map.js';
 import { renderPopup } from './popup.js';
 import { getPosition, watchPosition } from './geo.js';
 
 const REFRESH_MS = 60_000;
+const NOT_READY_RETRY_MS = 10_000;
 
 const state = {
   stations: [],
@@ -36,7 +37,12 @@ async function refresh() {
     Object.assign(state, await fetchStations());
     render();
   } catch (err) {
-    showStatus(`Couldn't load chargers: ${err.message}`, true);
+    if (err instanceof DataNotReadyError) {
+      showStatus('Loading charger data…');
+      setTimeout(refresh, NOT_READY_RETRY_MS);
+    } else {
+      showStatus(`Couldn't load chargers: ${err.message}`, true);
+    }
   }
 }
 

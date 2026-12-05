@@ -16,10 +16,18 @@ const PROTOCOL_VERSION = 1;
  * @property {Date|null} statusUpdatedAt  last status change, if the source reports it
  */
 
+/** The server is up but hasn't finished its first data download yet (e.g. right after a restart). */
+export class DataNotReadyError extends Error {
+  constructor() {
+    super('Charger data is still loading');
+  }
+}
+
 /** @returns {Promise<{stations: Station[], generatedAt: Date}>} */
 export async function fetchStations() {
   // 'no-cache' revalidates with the server's ETag: unchanged data costs a tiny 304, not a re-download.
   const res = await fetch(STATIONS_URL, { cache: 'no-cache' });
+  if (res.status === 503) throw new DataNotReadyError();
   if (!res.ok) throw new Error(`Data request failed (${res.status})`);
   const document = await res.json();
   if (document.version !== PROTOCOL_VERSION) {
