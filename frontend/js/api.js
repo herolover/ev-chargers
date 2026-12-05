@@ -1,4 +1,4 @@
-// The only place that knows the /api/stations protocol (defined in model.py).
+// The only place that knows the /api/stations protocol (defined in backend/stations/model.py).
 // Everything else in the app works with the Station objects returned here.
 
 const STATIONS_URL = '/api/stations';

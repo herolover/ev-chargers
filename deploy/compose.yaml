@@ -6,7 +6,7 @@ services:
     container_name: ev-chargers
     restart: unless-stopped
     environment:
-      REFRESH_SECONDS: 600 # how often to refresh charger data from the sources
+      REFRESH_SECONDS: 600 # how often to refresh charger data from the feeds
     env_file: .env # GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, PUBLIC_URL, ALLOWED_EMAILS; not in git
     volumes:
       - cache:/app/.cache # keeps the last downloaded data across restarts

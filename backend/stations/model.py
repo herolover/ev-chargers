@@ -1,7 +1,7 @@
 """The normalised station model and the JSON protocol served at /api/stations.
 
-Every source converts its own format into `Station` objects; nothing downstream
-(aggregator, HTTP layer, web app) knows which source a station came from.
+Every feed (see feeds/) converts its own format into `Station` objects; nothing downstream
+(aggregator, HTTP layer, frontend) knows which feed a station came from.
 
 Protocol (version 1):
 {
@@ -9,7 +9,7 @@ Protocol (version 1):
   "generatedAt": "2026-12-05T12:30:00Z",          # when the server last refreshed the data
   "stations": [
     {
-      "id": "NL-TCB-2FC5D8E2-...",                 # unique across all sources
+      "id": "NL-TCB-2FC5D8E2-...",                 # unique across all feeds
       "lat": 52.36043, "lon": 4.647108,            # WGS84
       "operator": "TotalEnergies",
       "freeSockets": 1,                            # sockets available right now
@@ -67,7 +67,7 @@ def payload(protocol_stations, generated_at):
 
 
 def parse_timestamp(text):
-    """ISO 8601 text from a source (any offset, 'Z' allowed) -> aware UTC datetime, or None."""
+    """ISO 8601 text from a feed (any offset, 'Z' allowed) -> aware UTC datetime, or None."""
     if not text:
         return None
     parsed = datetime.fromisoformat(text.replace("Z", "+00:00"))

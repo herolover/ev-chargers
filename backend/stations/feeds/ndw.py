@@ -2,7 +2,7 @@
 import gzip
 import json
 
-from model import Station, parse_timestamp
+from ..model import Station, parse_timestamp
 
 from .common import download
 

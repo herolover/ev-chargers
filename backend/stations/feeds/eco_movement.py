@@ -4,7 +4,7 @@ DATEX II v3: one file with locations, one with live statuses, joined by site id.
 """
 import xml.etree.ElementTree as ET
 
-from model import Station, parse_timestamp
+from ..model import Station, parse_timestamp
 
 from .common import download, local_name
 

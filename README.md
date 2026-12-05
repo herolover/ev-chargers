@@ -5,50 +5,69 @@ Map of every public EV charger in the Netherlands and Luxembourg, showing how ma
 ## Run locally
 
 ```
-python3 server.py         # http://localhost:8000
-python3 server.py --lan   # HTTPS on your Wi-Fi, for testing on a phone
+python3 backend/server.py         # http://localhost:8000
+python3 backend/server.py --lan   # HTTPS on your Wi-Fi, for testing on a phone
 ```
 
 No dependencies besides Python 3 and a browser. With `--lan`, the server prints an address like
 `https://192.168.1.100:8000`. The certificate is self-signed, so the phone warns you once: accept the warning.
 Phones only allow geolocation over HTTPS.
 
-Settings: `--refresh` / `REFRESH_SECONDS` (how often the sources are downloaded, default 600),
-`--port` / `PORT`, `--host` / `HOST`.
+Settings: `--refresh` / `REFRESH_SECONDS` (how often the feeds are downloaded, default 600),
+`--port` / `PORT`, `--host` / `HOST`. Sign-in settings are under *Accounts and places* below.
+
+## Project layout
+
+```
+backend/                  Python, standard library only
+  server.py               HTTP routes and startup (the docstring lists every route)
+  stations/               charger availability
+    feeds/                one adapter per external charging-data feed
+      ndw.py              NL  NDW (national access point)  GeoJSON
+      chargy.py           LU  Chargy network               KML
+      eco_movement.py     LU  Eco-Movement (national AP)  DATEX II
+    model.py              the normalised Station and the /api/stations protocol
+    aggregator.py         refreshes the feeds and combines them
+  accounts/               users, sign-in, saved places
+    db.py                 SQLite schema and connections (data/app.db)
+    auth.py               Google sign-in and login sessions
+    places.py             each user's saved places
+frontend/                 static site (Leaflet + OpenStreetMap, no build step)
+  index.html, style.css
+  js/                     one module per concern (see below)
+deploy/                   homelab compose file and Caddy snippet
+.cache/  data/            runtime only, not in git: downloaded feeds / user database
+```
 
 ## How it works
 
 ```
-sources/ndw.py           NL  NDW (national access point)  GeoJSON  ┐
-sources/chargy.py        LU  Chargy network               KML      ├─> model.Station ─> aggregator ─> /api/stations ─> web/js/api.js
-sources/eco_movement.py  LU  Eco-Movement (national AP)   DATEX II ┘
+feeds/ndw.py  feeds/chargy.py  feeds/eco_movement.py ─> Station ─> aggregator ─> /api/stations ─> js/api.js
 ```
 
-- **`model.py`**: the single normalised format. It defines `Station` (with its rules: `0 ≤ free ≤ total`,
-  UTC timestamps) and the versioned JSON protocol served at `/api/stations`. Nothing after this point knows which
-  source a station came from.
-- **`sources/`**: one adapter per feed. Each has `NAME` and `fetch() -> list[Station]`. To add a source,
-  write a module and add it to `sources.ALL`.
-- **`aggregator.py`**: refreshes all sources in the background every `REFRESH_SECONDS` and combines them into
-  one gzipped document. Each source's last good result is cached on its own, so a failing source keeps its
+- **`stations/model.py`**: the single normalised format. It defines `Station` (with its rules:
+  `0 ≤ free ≤ total`, UTC timestamps) and the versioned JSON protocol served at `/api/stations`. Nothing after this
+  point knows which feed a station came from.
+- **`stations/feeds/`**: one adapter per feed. Each has `NAME` and `fetch() -> list[Station]`. To add a feed,
+  write a module and add it to `feeds.ALL`.
+- **`stations/aggregator.py`**: refreshes all feeds in the background every `REFRESH_SECONDS` and combines them
+  into one gzipped document. Each feed's last good result is cached on its own, so a failing feed keeps its
   previous data and never affects the others.
-- **`db.py`**: SQLite database (`data/app.db`) with users, sessions and places.
-- **`auth.py`**: Google sign-in (OpenID Connect with PKCE) and login sessions.
-- **`places_repo.py`**: each user's saved places, with validation and a 50-place limit.
-- **`server.py`**: HTTP routing only. Its docstring lists all routes. Responses carry an ETag, so clients re-download only
-  when the data has changed.
-- **`web/`**: a static page using Leaflet and OpenStreetMap tiles, with no build step.
-  - `js/api.js`: the only code that reads the protocol; turns it into `Station` objects
-  - `js/map.js`: map, clustered markers, user location dot
-  - `js/popup.js`: station popup (free count, distance, last update, Google Maps / Route)
-  - `js/geo.js`: geolocation and distance
-  - `js/account.js`: who is signed in; sign out
-  - `js/places.js`: API client for the user's places (nothing is stored in the browser)
-  - `js/placesBar.js`: the bottom bar (Me, places, +) and the place marker popup
-  - `js/html.js`: HTML escaping
-  - `js/main.js`: wires it together: filters, places, distance origin, location, polling every 60 s
+- **`accounts/`**: Google sign-in, sessions and per-user places in SQLite (see *Accounts and places*).
+- **`server.py`**: HTTP routing only. Station responses carry an ETag, so clients re-download only when the data
+  has changed.
+- **`frontend/js/`**:
+  - `api.js`: the only code that reads the stations protocol; turns it into `Station` objects
+  - `map.js`: map, clustered markers, place markers, user location dot
+  - `popup.js`: station popup (free count, distance, last update, Google Maps / Route)
+  - `geo.js`: geolocation and distance
+  - `account.js`: who is signed in; sign out
+  - `places.js`: API client for the user's places (nothing is stored in the browser)
+  - `placesBar.js`: the bottom bar (Me, places, +, account) and the place marker popup
+  - `html.js`: HTML escaping
+  - `main.js`: wires it together: filters, account, places, distance origin, location, polling every 60 s
 
-The sources are published as open data with no stated rate limits. One download per source every 10 minutes
+The feeds are published as open data with no stated rate limits. One download per feed every 10 minutes
 (144 a day) is far below any reasonable fair use. NDW itself regenerates its file every minute.
 
 ## Release and deploy

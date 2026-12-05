@@ -1,10 +1,4 @@
 *
-!server.py
-!aggregator.py
-!model.py
-!db.py
-!auth.py
-!places_repo.py
-!sources/
-!web/
+!backend/
+!frontend/
 **/__pycache__

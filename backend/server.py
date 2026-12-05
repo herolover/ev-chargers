@@ -1,7 +1,7 @@
 """Serves the web app, the combined charger data and the signed-in user's places.
 
 Routes:
-  GET    /api/stations          charger data (public; see model.py)
+  GET    /api/stations          charger data (public; see stations/model.py)
   GET    /api/me                {"authEnabled": bool, "user": {email, name} | null}
   GET    /api/places            the user's places              (signed in)
   POST   /api/places            add  {name, lat, lon}          (signed in)
@@ -10,10 +10,10 @@ Routes:
   GET    /auth/login            -> Google sign-in
   GET    /auth/callback         <- Google sign-in result
   POST   /auth/logout
-  everything else: static files from web/
+  everything else: static files from frontend/
 
-Run: python3 server.py         -> http://localhost:8000
-     python3 server.py --lan   -> https://<your-ip>:8000 for phones on your Wi-Fi (no sign-in)
+Run: python3 backend/server.py         -> http://localhost:8000
+     python3 backend/server.py --lan   -> https://<your-ip>:8000 for phones on your Wi-Fi (no sign-in)
 
 Settings (flags or environment variables):
   --host / HOST                  interface to listen on (default 127.0.0.1)
@@ -35,14 +35,14 @@ from http.cookies import SimpleCookie
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-import sources
-from aggregator import Aggregator
-from auth import SESSION_SECONDS, AuthError, GoogleAuth
-from db import Database
-from places_repo import InvalidPlace, PlacesRepo
+from accounts.auth import SESSION_SECONDS, AuthError, GoogleAuth
+from accounts.db import Database
+from accounts.places import InvalidPlace, PlacesRepo
+from stations import feeds
+from stations.aggregator import Aggregator
 
-ROOT = Path(__file__).parent
-WEB_DIR = ROOT / "web"
+ROOT = Path(__file__).resolve().parent.parent  # project root (runtime folders live here)
+WEB_DIR = ROOT / "frontend"
 CACHE_DIR = ROOT / ".cache"  # downloaded data: safe to delete
 DATA_DIR = ROOT / "data"  # user data (accounts, places): keep and back up
 SESSION_COOKIE = "session"
@@ -255,7 +255,7 @@ def main():
     parser.add_argument("--lan", action="store_true", help="serve HTTPS on your local network")
     args = parser.parse_args()
 
-    Handler.stations = Aggregator(sources.ALL, CACHE_DIR, args.refresh)
+    Handler.stations = Aggregator(feeds.ALL, CACHE_DIR, args.refresh)
     Handler.stations.start()
 
     db = Database(DATA_DIR / "app.db")

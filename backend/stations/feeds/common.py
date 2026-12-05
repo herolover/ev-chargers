@@ -1,4 +1,4 @@
-"""Helpers shared by the source adapters."""
+"""Helpers shared by the feed adapters."""
 import urllib.request
 
 TIMEOUT_SECONDS = 60

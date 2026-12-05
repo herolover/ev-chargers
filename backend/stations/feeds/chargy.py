@@ -6,7 +6,7 @@ with the live status of every connector.
 import json
 import xml.etree.ElementTree as ET
 
-from model import Station
+from ..model import Station
 
 from .common import FAST_KW, download, local_name
 
