@@ -1,0 +1,21 @@
+# Copy to the homelab, e.g. ~/docker-compose/ev-chargers/docker-compose.yml
+#   update: docker compose pull && docker compose up -d
+services:
+  ev-chargers:
+    image: ghcr.io/OWNER/ev-chargers:latest # replace OWNER with your GitHub user (lowercase)
+    container_name: ev-chargers
+    restart: unless-stopped
+    environment:
+      REFRESH_SECONDS: 300 # how often to download charger data from NDW
+    volumes:
+      - cache:/app/.cache # keeps the last downloaded data across restarts
+    networks:
+      - proxy
+
+volumes:
+  cache:
+
+networks:
+  proxy:
+    external: true
+    name: CADDY_NETWORK # replace with the Docker network your Caddy container is on

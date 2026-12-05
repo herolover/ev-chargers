@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>EV Chargers NL</title>
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet.markercluster/1.5.3/MarkerCluster.min.css">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <div id="map"></div>
+
+  <header class="toolbar">
+    <div class="filters">
+      <button class="chip" type="button" data-filter="freeOnly" aria-pressed="false">Free only</button>
+      <button class="chip" type="button" data-filter="fastOnly" aria-pressed="false">Fast (DC)</button>
+    </div>
+    <p class="status" id="status">Loading chargers…</p>
+  </header>
+
+  <button class="locate" id="locate" type="button" aria-label="Show my location">◎</button>
+
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet.markercluster/1.5.3/leaflet.markercluster.min.js"></script>
+  <script type="module" src="js/main.js"></script>
+</body>
+</html>
