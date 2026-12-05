@@ -126,7 +126,7 @@ the limits are at the top of `backend/server.py`):
   Caddy can reach it.
 - **Concurrency:** at most 64 requests at once (extra connections are closed), 30 s socket timeout.
 - **Memory:** the charger snapshot is read once per refresh and shared by all requests.
-- **Headers:** Content-Security-Policy, `X-Frame-Options: DENY`, `nosniff`, HSTS, a generic `Server` header,
+- **Headers:** Content-Security-Policy, `X-Frame-Options: DENY`, `nosniff`, HSTS, `strict-origin-when-cross-origin` referrers (OSM tiles need one), a generic `Server` header,
   and no directory listings. CDN scripts carry integrity hashes.
 - **Container** (`deploy/compose.yaml`): memory, CPU and process limits, read-only filesystem, no capabilities,
   `no-new-privileges`.

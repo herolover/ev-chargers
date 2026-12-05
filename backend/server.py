@@ -72,7 +72,7 @@ SECURITY_HEADERS = {
     ]),
     "X-Content-Type-Options": "nosniff",
     "X-Frame-Options": "DENY",
-    "Referrer-Policy": "same-origin",
+    "Referrer-Policy": "strict-origin-when-cross-origin",  # OSM tiles require a Referer (tile usage policy)
     "Strict-Transport-Security": "max-age=31536000",
 }
 
