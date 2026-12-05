@@ -36,15 +36,13 @@ Settings: `--refresh` / `REFRESH_SECONDS` (how often charger data is downloaded,
 Every push to `main` makes GitHub Actions (`.github/workflows/release.yml`) build a multi-arch image (amd64 and
 arm64) and push it to `ghcr.io/<owner>/ev-chargers` with the tags `latest` and `sha-<commit>`.
 
-On the homelab (one-time setup): copy `deploy/docker-compose.yml` to `~/docker-compose/ev-chargers/`. Fill in your
-GitHub owner and Caddy's Docker network. Add `deploy/Caddyfile.snippet` to the Caddyfile. Then, for each release:
+On the homelab, `deploy/compose.yaml` lives in `~/docker-compose/ev-chargers/`, and the block in
+`deploy/Caddyfile.snippet` is in `~/docker-compose/caddy/Caddyfile`. Caddy reaches the container over the shared
+`web` network. To release:
 
 ```
-docker compose pull && docker compose up -d
+cd ~/docker-compose/ev-chargers && sudo docker compose pull && sudo docker compose up -d
 ```
-
-If the GHCR package is private, first log in on the homelab once:
-`docker login ghcr.io` with a GitHub token that has the `read:packages` scope.
 
 ## Reading the map
 
