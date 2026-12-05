@@ -1,6 +1,6 @@
-# EV Chargers NL
+# EV Chargers NL + LU
 
-Map of every public EV charger in the Netherlands, showing how many sockets are free right now.
+Map of every public EV charger in the Netherlands and Luxembourg, showing how many sockets are free right now.
 
 ## Run locally
 
@@ -13,23 +13,36 @@ No dependencies besides Python 3 and a browser. With `--lan`, the server prints 
 `https://192.168.1.100:8000`. The certificate is self-signed, so the phone warns you once: accept the warning.
 Phones only allow geolocation over HTTPS.
 
-Settings: `--refresh` / `REFRESH_SECONDS` (how often charger data is downloaded, default 300),
+Settings: `--refresh` / `REFRESH_SECONDS` (how often the sources are downloaded, default 600),
 `--port` / `PORT`, `--host` / `HOST`.
 
 ## How it works
 
-- **Data:** [NDW open data](https://opendata.ndw.nu/) `charging_point_locations.geojson.gz`. This is the national
-  AFIR feed: every station, its operator, and the number of available sockets. NDW regenerates it about every minute.
-- **`server.py`:** serves `web/` and relays the feed at `/api/chargers`. NDW sends no CORS headers, so the browser
-  can't fetch the feed itself. The server downloads the feed into `.cache/` in the background every `REFRESH_SECONDS`.
-  If a download fails, the last copy keeps being served. Responses carry an ETag, so clients re-download only
+```
+sources/ndw.py           NL  NDW (national access point)  GeoJSON  ┐
+sources/chargy.py        LU  Chargy network               KML      ├─> model.Station ─> aggregator ─> /api/stations ─> web/js/api.js
+sources/eco_movement.py  LU  Eco-Movement (national AP)   DATEX II ┘
+```
+
+- **`model.py`**: the single normalised format. It defines `Station` (with its rules: `0 ≤ free ≤ total`,
+  UTC timestamps) and the versioned JSON protocol served at `/api/stations`. Nothing after this point knows which
+  source a station came from.
+- **`sources/`**: one adapter per feed. Each has `NAME` and `fetch() -> list[Station]`. To add a source,
+  write a module and add it to `sources.ALL`.
+- **`aggregator.py`**: refreshes all sources in the background every `REFRESH_SECONDS` and combines them into
+  one gzipped document. Each source's last good result is cached on its own, so a failing source keeps its
+  previous data and never affects the others.
+- **`server.py`**: serves `web/` and `/api/stations`. Responses carry an ETag, so clients re-download only
   when the data has changed.
-- **`web/`:** a static page using Leaflet and OpenStreetMap tiles, with no build step.
-  - `js/api.js`: fetches the feed and turns it into station objects
+- **`web/`**: a static page using Leaflet and OpenStreetMap tiles, with no build step.
+  - `js/api.js`: the only code that reads the protocol; turns it into `Station` objects
   - `js/map.js`: map, clustered markers, user location dot
   - `js/popup.js`: station popup (free count, distance, last update, Google Maps / Route)
   - `js/geo.js`: geolocation and distance
   - `js/main.js`: wires it together: filters, location, polling every 60 s
+
+The sources are published as open data with no stated rate limits. One download per source every 10 minutes
+(144 a day) is far below any reasonable fair use. NDW itself regenerates its file every minute.
 
 ## Release and deploy
 
@@ -55,4 +68,5 @@ cd ~/docker-compose/ev-chargers && sudo docker compose pull && sudo docker compo
 
 - "Not available" includes out-of-order sockets as well as occupied ones.
 - Some operators (e.g. Tesla, Equans) update NDW rarely, so their availability can be hours or days old.
+- Chargy publishes no status timestamps, so its popups show no "updated" time.
 - Prices aren't shown yet. Most operators don't publish tariffs in the NDW feed.

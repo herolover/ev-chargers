@@ -5,7 +5,7 @@ export function renderPopup(station, position) {
   const { lat, lon } = station;
   const meta = [
     position && `${formatDistance(distanceKm(position, station))} away`,
-    station.updatedAt && `updated ${formatAge(station.updatedAt)}`,
+    station.statusUpdatedAt && `updated ${formatAge(station.statusUpdatedAt)}`,
   ].filter(Boolean).join(' · ');
   // "place" opens the pin (so it can be shared, e.g. to a car app); "route" starts directions.
   const place = `https://www.google.com/maps/search/?api=1&query=${lat},${lon}`;
@@ -14,7 +14,7 @@ export function renderPopup(station, position) {
   return `
     <div class="popup-head">
       <strong>${escape(station.operator)}</strong>
-      <span class="badge badge-${station.free > 0 ? 'free' : 'busy'}">${station.free}/${station.total} free</span>
+      <span class="badge badge-${station.freeSockets > 0 ? 'free' : 'busy'}">${station.freeSockets}/${station.totalSockets} free</span>
     </div>
     <p class="popup-meta">${meta}</p>
     <div class="popup-actions">

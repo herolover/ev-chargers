@@ -1,33 +1,45 @@
-// Loads the NDW charger feed and turns it into plain station objects.
+// The only place that knows the /api/stations protocol (defined in model.py).
+// Everything else in the app works with the Station objects returned here.
 
-const FEED_URL = '/api/chargers';
+const STATIONS_URL = '/api/stations';
+const PROTOCOL_VERSION = 1;
 
+/**
+ * @typedef {Object} Station
+ * @property {string} id
+ * @property {number} lat
+ * @property {number} lon
+ * @property {string} operator
+ * @property {number} freeSockets
+ * @property {number} totalSockets
+ * @property {boolean} fast
+ * @property {Date|null} statusUpdatedAt  last status change, if the source reports it
+ */
+
+/** @returns {Promise<{stations: Station[], generatedAt: Date}>} */
 export async function fetchStations() {
   // 'no-cache' revalidates with the server's ETag: unchanged data costs a tiny 304, not a re-download.
-  const res = await fetch(FEED_URL, { cache: 'no-cache' });
-  if (!res.ok) throw new Error(`Feed request failed (${res.status})`);
-  const geojson = await res.json();
-  const modified = res.headers.get('X-Data-Modified');
+  const res = await fetch(STATIONS_URL, { cache: 'no-cache' });
+  if (!res.ok) throw new Error(`Data request failed (${res.status})`);
+  const document = await res.json();
+  if (document.version !== PROTOCOL_VERSION) {
+    throw new Error(`Unsupported data version ${document.version}, reload the page`);
+  }
   return {
-    stations: geojson.features.map(toStation).filter((s) => s.total > 0),
-    updatedAt: modified ? new Date(modified) : new Date(),
+    stations: document.stations.map(toStation),
+    generatedAt: new Date(document.generatedAt),
   };
 }
 
-function toStation(feature) {
-  const { properties: p, geometry } = feature;
-  const [lon, lat] = geometry.coordinates;
-  const sockets = p.availabilities;
+function toStation(s) {
   return {
-    id: feature.id,
-    lat,
-    lon,
-    operator: p.operator_name?.trim() || 'Unknown operator',
-    free: sum(sockets, 'available'),
-    total: sum(sockets, 'total'),
-    fast: sockets.some((s) => s.power_type === 'DC'),
-    updatedAt: p.last_updated ? new Date(p.last_updated) : null, // last status change reported by the operator
+    id: s.id,
+    lat: s.lat,
+    lon: s.lon,
+    operator: s.operator,
+    freeSockets: s.freeSockets,
+    totalSockets: s.totalSockets,
+    fast: s.fast,
+    statusUpdatedAt: s.statusUpdatedAt ? new Date(s.statusUpdatedAt) : null,
   };
 }
-
-const sum = (items, key) => items.reduce((acc, item) => acc + item[key], 0);

@@ -1,3 +1,7 @@
 *
 !server.py
+!aggregator.py
+!model.py
+!sources/
 !web/
+**/__pycache__

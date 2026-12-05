@@ -1,7 +1,8 @@
-"""Serves the web app and relays the NDW charger feed.
+"""Serves the web app and the combined charger data at /api/stations.
 
-NDW sends no CORS headers, so the browser cannot fetch the feed directly.
-This relay is the only server-side code; it uses the standard library only.
+The sources (see sources/) come in different formats and most send no CORS headers,
+so the server fetches and normalises them; the browser gets one compact file.
+Standard library only.
 
 Run: python3 server.py         -> http://localhost:8000
      python3 server.py --lan   -> https://<your-ip>:8000 for phones on your Wi-Fi
@@ -9,95 +10,52 @@ Run: python3 server.py         -> http://localhost:8000
 Settings (flags or environment variables):
   --host / HOST                        interface to listen on (default 127.0.0.1)
   --port / PORT                        port (default 8000)
-  --refresh / REFRESH_SECONDS          how often to download the feed from NDW (default 300)
+  --refresh / REFRESH_SECONDS          how often to refresh the charger data (default 600)
 """
 import argparse
 import os
 import socket
 import ssl
 import subprocess
-import threading
-import time
-import urllib.request
-from email.utils import formatdate
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-FEED_URL = "https://opendata.ndw.nu/charging_point_locations.geojson.gz"
+import sources
+from aggregator import Aggregator
+
 ROOT = Path(__file__).parent
 WEB_DIR = ROOT / "web"
 CACHE_DIR = ROOT / ".cache"
-CACHE_FILE = CACHE_DIR / "chargers.geojson.gz"
-RETRY_SECONDS = 30
-
-
-class FeedCache:
-    """Keeps the gzipped feed on disk and refreshes it in the background.
-
-    If a download fails, the last good copy keeps being served.
-    """
-
-    def __init__(self, url, path, interval):
-        self.url, self.path, self.interval = url, path, interval
-
-    def start(self):
-        threading.Thread(target=self._refresh_forever, daemon=True).start()
-
-    def read(self):
-        """Returns (gzipped body, download time). Raises OSError if nothing is cached yet."""
-        mtime = self.path.stat().st_mtime
-        return self.path.read_bytes(), mtime
-
-    def _age(self):
-        return time.time() - self.path.stat().st_mtime if self.path.exists() else float("inf")
-
-    def _refresh_forever(self):
-        while True:
-            if self._age() >= self.interval:
-                try:
-                    self._download()
-                except OSError as err:
-                    print(f"Feed download failed: {err}", flush=True)
-            time.sleep(max(RETRY_SECONDS, self.interval - self._age()))
-
-    def _download(self):
-        with urllib.request.urlopen(self.url, timeout=60) as res:
-            body = res.read()
-        self.path.parent.mkdir(exist_ok=True)
-        tmp = self.path.with_suffix(".tmp")
-        tmp.write_bytes(body)
-        tmp.replace(self.path)  # atomic: readers never see a half-written file
 
 
 class Handler(SimpleHTTPRequestHandler):
-    feed = None  # FeedCache, set in main()
+    data = None  # Aggregator, set in main()
 
     def do_GET(self):
-        if self.path == "/api/chargers":
-            self.send_feed()
+        if self.path == "/api/stations":
+            self.send_stations()
         else:
             super().do_GET()
 
-    def send_feed(self):
+    def send_stations(self):
         try:
-            body, mtime = self.feed.read()
+            body, mtime = self.data.read()
         except OSError:
             self.send_error(503, "Charger data not downloaded yet, try again shortly")
             return
         etag = f'"{int(mtime)}"'
         if self.headers.get("If-None-Match") == etag:
-            self.send_response(304)  # client already has this version: skip the 4.5 MB
+            self.send_response(304)  # client already has this version: skip the download
             self.send_header("ETag", etag)
             self.end_headers()
             return
         self.send_response(200)
-        self.send_header("Content-Type", "application/geo+json")
+        self.send_header("Content-Type", "application/json")
         self.send_header("Content-Encoding", "gzip")  # browser decompresses for us
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-cache")  # always revalidate via ETag
         self.send_header("ETag", etag)
-        self.send_header("X-Data-Modified", formatdate(mtime, usegmt=True))
         self.end_headers()
         self.wfile.write(body)
 
@@ -129,13 +87,13 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--host", default=env("HOST", "127.0.0.1"))
     parser.add_argument("--port", type=int, default=int(env("PORT", 8000)))
-    parser.add_argument("--refresh", type=int, default=int(env("REFRESH_SECONDS", 300)),
-                        help="seconds between feed downloads")
+    parser.add_argument("--refresh", type=int, default=int(env("REFRESH_SECONDS", 600)),
+                        help="seconds between data refreshes")
     parser.add_argument("--lan", action="store_true", help="serve HTTPS on your local network")
     args = parser.parse_args()
 
-    Handler.feed = FeedCache(FEED_URL, CACHE_FILE, args.refresh)
-    Handler.feed.start()
+    Handler.data = Aggregator(sources.ALL, CACHE_DIR, args.refresh)
+    Handler.data.start()
 
     host = "0.0.0.0" if args.lan else args.host
     server = ThreadingHTTPServer((host, args.port), partial(Handler, directory=WEB_DIR))

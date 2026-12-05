@@ -1,17 +1,17 @@
 // Leaflet map: station markers in clusters, plus the user's location dot.
 /* global L */
 
-const NL_VIEW = { center: [52.2, 5.3], zoom: 8 };
+const COVERED_AREA = [[49.4, 3.3], [53.6, 7.3]]; // Netherlands + Luxembourg
 const USER_ZOOM = 15;
 // Keep popups clear of the floating toolbar (top) and buttons (bottom right).
 const POPUP_OPTIONS = { autoPanPaddingTopLeft: [16, 110], autoPanPaddingBottomRight: [70, 16] };
 
 export function createMap(element, popupContent) {
-  const map = L.map(element, { zoomControl: false }).setView(NL_VIEW.center, NL_VIEW.zoom);
+  const map = L.map(element, { zoomControl: false }).fitBounds(COVERED_AREA);
   L.control.zoom({ position: 'bottomright' }).addTo(map);
   L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
     maxZoom: 19,
-    attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> · Data: <a href="https://opendata.ndw.nu/">NDW</a>',
+    attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> · Data: <a href="https://opendata.ndw.nu/">NDW</a>, <a href="https://data.public.lu/">data.public.lu</a>',
   }).addTo(map);
 
   const clusters = L.markerClusterGroup({
@@ -56,7 +56,8 @@ export function createMap(element, popupContent) {
   }
 
   function updateMarker(marker, station) {
-    const changed = marker.station.free !== station.free || marker.station.total !== station.total;
+    const previous = marker.station;
+    const changed = previous.freeSockets !== station.freeSockets || previous.totalSockets !== station.totalSockets;
     marker.station = station;
     if (changed) marker.setIcon(stationIcon(station));
     if (marker.isPopupOpen()) marker.getPopup().update();
@@ -75,9 +76,9 @@ export function createMap(element, popupContent) {
 }
 
 function stationIcon(station) {
-  const state = station.free > 0 ? 'free' : 'busy';
+  const state = station.freeSockets > 0 ? 'free' : 'busy';
   const fast = station.fast ? ' pin-fast' : '';
-  return divIcon(`<div class="pin pin-${state}${fast}">${station.free}/${station.total}</div>`);
+  return divIcon(`<div class="pin pin-${state}${fast}">${station.freeSockets}/${station.totalSockets}</div>`);
 }
 
 // Cluster label = free sockets inside it; colour = how scarce they are.
@@ -85,8 +86,8 @@ function clusterIcon(cluster) {
   let free = 0;
   let total = 0;
   for (const marker of cluster.getAllChildMarkers()) {
-    free += marker.station.free;
-    total += marker.station.total;
+    free += marker.station.freeSockets;
+    total += marker.station.totalSockets;
   }
   const state = free === 0 ? 'busy' : free / total < 0.25 ? 'few' : 'free';
   return divIcon(`<div class="cluster cluster-${state}" title="${free} of ${total} sockets free">${free}</div>`);

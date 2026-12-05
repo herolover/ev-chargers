@@ -8,7 +8,7 @@ const REFRESH_MS = 60_000;
 
 const state = {
   stations: [],
-  updatedAt: null,
+  generatedAt: null,
   filters: { freeOnly: false, fastOnly: false },
 };
 
@@ -17,12 +17,12 @@ const map = createMap(document.getElementById('map'), (station) => renderPopup(s
 
 function visibleStations() {
   const { freeOnly, fastOnly } = state.filters;
-  return state.stations.filter((s) => (!freeOnly || s.free > 0) && (!fastOnly || s.fast));
+  return state.stations.filter((s) => (!freeOnly || s.freeSockets > 0) && (!fastOnly || s.fast));
 }
 
 function render() {
   map.render(visibleStations());
-  const time = state.updatedAt.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  const time = state.generatedAt.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
   showStatus(`${state.stations.length.toLocaleString()} stations · updated ${time}`);
 }
 

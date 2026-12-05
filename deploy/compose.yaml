@@ -6,7 +6,7 @@ services:
     container_name: ev-chargers
     restart: unless-stopped
     environment:
-      REFRESH_SECONDS: 300 # how often to download charger data from NDW
+      REFRESH_SECONDS: 600 # how often to refresh charger data from the sources
     volumes:
       - cache:/app/.cache # keeps the last downloaded data across restarts
     networks:
