@@ -164,5 +164,6 @@ body { background: #e5e7eb; }
 .point-free::before { background: var(--free); }
 .point-occupied::before { background: var(--busy); }
 .point-unavailable::before, .point-unknown::before { background: var(--unknown); }
-.point-unavailable, .point-unknown { color: var(--muted); }
+.point-unchecked::before { border: 1.5px solid var(--unknown); box-sizing: border-box; }
+.point-unavailable, .point-unknown, .point-unchecked { color: var(--muted); }
 .point-count { color: var(--muted); font-variant-numeric: tabular-nums; }

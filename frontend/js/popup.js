@@ -2,8 +2,10 @@
 import { distanceKm, formatDistance } from './geo.js';
 import { escapeHtml } from './html.js';
 
-const POINT_ORDER = { free: 0, occupied: 1, unavailable: 2, unknown: 3 };
-const POINT_LABEL = { free: 'Free', occupied: 'In use', unavailable: 'Out of order', unknown: 'No status' };
+const POINT_ORDER = { free: 0, occupied: 1, unavailable: 2, unknown: 3, unchecked: 4 };
+const POINT_LABEL = {
+  free: 'Free', occupied: 'In use', unavailable: 'Out of order', unknown: 'No status', unchecked: 'Not checked',
+};
 
 /**
  * @param {import('./api.js').Station} station
@@ -16,7 +18,7 @@ export function renderPopup(station, origin, live) {
   const { lat, lon } = station;
   const [state, label, loading] = station.statusOnRequest ? liveBadge(station, live) : badge(station);
   const meta = [origin && describeDistance(station, origin), describeFreshness(station, live)];
-  const points = station.statusOnRequest ? live?.points : station.points;
+  const points = station.statusOnRequest ? withUnchecked(station, live) : station.points;
   // "place" opens the pin (so it can be shared, e.g. to a car app); "route" starts directions.
   const place = `https://www.google.com/maps/search/?api=1&query=${lat},${lon}`;
   const route = `https://www.google.com/maps/dir/?api=1&destination=${lat},${lon}`;
@@ -68,8 +70,9 @@ function liveBadge(station, live) {
  * which says nothing about when each one was taken: then no durations, just when that update was.
  */
 function renderPoints(points) {
-  const times = new Set(points.map((p) => p.since?.getTime()));
-  const batched = points.length > 1 && times.size === 1 && points[0].since;
+  const timed = points.filter((p) => p.status !== 'unchecked');
+  const times = new Set(timed.map((p) => p.since?.getTime()));
+  const batched = timed.length > 1 && times.size === 1 && timed[0].since;
   const sorted = [...points].sort((a, b) =>
     POINT_ORDER[a.status] - POINT_ORDER[b.status] || (b.since ?? 0) - (a.since ?? 0));
   const rows = [];
@@ -86,9 +89,16 @@ function renderPoints(points) {
         ${count > 1 ? `<span class="point-count">×${count}</span>` : ''}
       </li>`);
   const note = batched
-    ? `<p class="popup-meta">Operator updates all sockets at once, last ${formatAge(points[0].since)}</p>`
+    ? `<p class="popup-meta">Operator updates all sockets at once, last ${formatAge(timed[0].since)}</p>`
     : '';
   return `<ul class="points">${items.join('')}</ul>${note}`;
+}
+
+// Live lookups stop at the first free socket (or after a few): list the rest as not checked.
+function withUnchecked(station, live) {
+  const checked = live?.points ?? [];
+  const unchecked = Math.max(0, station.totalSockets - checked.length);
+  return [...checked, ...Array.from({ length: unchecked }, () => ({ status: 'unchecked', since: null }))];
 }
 
 function describeDistance(station, origin) {

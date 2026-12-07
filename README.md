@@ -177,7 +177,8 @@ reaches your connection, e.g. by putting the site behind Cloudflare's proxy.
   the popup lists them, one row per state with identical rows merged: "Free ×2", "In use · 13 min",
   "In use · 6 h ×8", "Out of order", "No status" (the operator sends none; a station with no status at all is a
   grey `?/N` pin). The time is the socket's last update, in practice its last status change. Chargy reports no
-  times. A spinner in the badge means a live lookup is running.
+  times. A spinner in the badge means a live lookup is running; sockets it hasn't reached (or skipped after
+  finding a free one) are listed as "Not checked".
 - "Updated" in a popup is the last status change the operator reported. A long time can be normal for a street
   charger, but not for a busy fast-charging hub.
 
