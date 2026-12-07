@@ -60,6 +60,7 @@ LOGIN_COOKIE = "login"  # holds the sign-in state for the few minutes a Google s
 MAX_JSON_BYTES = 4096
 PLACE_PATH = re.compile(r"^/api/places/(\d+)$")
 STATUS_PATH = re.compile(r"^/api/stations/([^/]+)/status$")
+VERSIONED_PATH = re.compile(r"^/v/([0-9a-f]+)(/.*)$")
 BOOT_ID = secrets.token_hex(4)  # in ETags: a restart (maybe a new version) never reuses cached answers
 
 # ---- Abuse protection (everything is per client IP) ----
@@ -91,6 +92,7 @@ class Handler(SimpleHTTPRequestHandler):
     # Set in main()
     stations = None  # Aggregator
     status_checker = None  # StatusChecker
+    frontend_version = ""  # hash of the frontend files, in their URLs (see send_index)
     auth = None  # GoogleAuth, or None when sign-in isn't configured
     places = None  # PlacesRepo
     secure_cookies = False
@@ -127,9 +129,10 @@ class Handler(SimpleHTTPRequestHandler):
             self.login()
         elif path == "/auth/callback":
             self.login_callback(query)
+        elif path in ("/", "/index.html"):
+            self.send_index()
         else:
-            self.serving_static_file = True
-            super().do_GET()
+            self.send_static(path, query)
 
     def do_POST(self):
         if self.path == "/api/places":
@@ -204,6 +207,30 @@ class Handler(SimpleHTTPRequestHandler):
         client = self.client_ip()
         self.send_json(200, self.status_checker.status(station_id, lookup, may_queue=lambda: LOOKUPS.allow(client)))
 
+    # ---- Frontend files ---------------------------------------------------------
+
+    def send_index(self):
+        """index.html, with its scripts and styles under /v/<frontend version>/. Module imports are relative,
+        so every file of a release gets URLs of its own: a browser can never mix files of two releases."""
+        prefix = f"/v/{self.frontend_version}/"
+        html = (WEB_DIR / "index.html").read_text()
+        body = html.replace('src="js/', f'src="{prefix}js/').replace('href="style.css"', f'href="{prefix}style.css"').encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-cache")  # always check for a new release
+        self.end_headers()
+        self.wfile.write(body)
+
+    def send_static(self, path, query):
+        versioned = VERSIONED_PATH.match(path)
+        if versioned:
+            self.path = versioned[2] + (f"?{query}" if query else "")
+        # Versioned URLs of the current release never change: cache them for good. Anything else: revalidate.
+        current = versioned and versioned[1] == self.frontend_version
+        self.static_cache_control = "public, max-age=31536000, immutable" if current else "no-cache"
+        super().do_GET()
+
     # ---- Sign-in ------------------------------------------------------------------
 
     def login(self):
@@ -269,9 +296,8 @@ class Handler(SimpleHTTPRequestHandler):
     def end_headers(self):
         for name, value in SECURITY_HEADERS.items():
             self.send_header(name, value)
-        if getattr(self, "serving_static_file", False):
-            # Revalidate every time (a cheap 304): after a deploy no browser keeps running old scripts.
-            self.send_header("Cache-Control", "no-cache")
+        if getattr(self, "static_cache_control", None):
+            self.send_header("Cache-Control", self.static_cache_control)
         super().end_headers()
 
     def list_directory(self, path):
@@ -349,6 +375,15 @@ class BoundedThreadingHTTPServer(ThreadingHTTPServer):
             self.slots.release()
 
 
+def frontend_version():
+    """Changes whenever any frontend file changes."""
+    digest = hashlib.sha256()
+    for path in sorted(WEB_DIR.rglob("*")):
+        if path.is_file():
+            digest.update(path.relative_to(WEB_DIR).as_posix().encode() + b"\0" + path.read_bytes())
+    return digest.hexdigest()[:12]
+
+
 def _public(user):
     return {"email": user["email"], "name": user["name"]}
 
@@ -389,6 +424,7 @@ def main():
     Handler.stations.start()
     Handler.status_checker = StatusChecker(feeds.BY_NAME)
     Handler.status_checker.start()
+    Handler.frontend_version = frontend_version()
 
     db = Database(DATA_DIR / "app.db")
     Handler.places = PlacesRepo(db)

@@ -65,6 +65,9 @@ feeds/ndw.py  feeds/chargy.py  feeds/eco_movement.py ─> Station ─> aggregato
   the area is summed up in grid clusters (about one per 80×80 screen pixels), so the whole country is under 1 KB
   and a city view at street level about 90 KB. The free/fast filters run on the server.
 - **`accounts/`**: Google sign-in, sessions and per-user places in SQLite (see *Accounts and places*).
+- **Frontend caching:** `index.html` is always revalidated and points to `/v/<hash of the frontend files>/…`;
+  module imports are relative, so each release's files get URLs of their own and are cached for good. A browser
+  can never run a mix of two releases. `js/errors.js` shows startup failures in the status pill.
 - **`server.py`**: HTTP routing only. Station responses are gzipped and carry an ETag, so asking again for the same
   area costs a tiny `304` until the data changes.
 - **`frontend/js/`**:
