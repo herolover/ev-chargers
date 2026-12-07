@@ -106,7 +106,7 @@ body { background: #e5e7eb; }
 
 .pin-free, .cluster-free { background: var(--free); }
 .pin-busy, .cluster-busy { background: var(--busy); }
-.cluster-few { background: var(--few); }
+.pin-few, .cluster-few { background: var(--few); }
 
 .user-dot { transform: translate(-50%, -50%); width: 14px; height: 14px; border-radius: 50%;
   background: var(--fast); border: 3px solid #fff; box-shadow: 0 0 0 6px rgb(29 78 216 / 0.2); }

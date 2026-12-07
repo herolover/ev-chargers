@@ -6,16 +6,13 @@ import { escapeHtml } from './html.js';
  * @param {import('./api.js').Station} station
  * @param {{lat: number, lon: number, name: string|null}|null} origin  where distance is measured from:
  *   a saved place (with name), the user's location (name null), or null if unknown
- * @param {import('./api.js').LiveStatus|undefined} live  for stations with statusOnRequest
+ * @param {import('./api.js').LiveStatus|null} live  stations with statusOnRequest: the lookup in progress or
+ *   the last one (null before any)
  */
 export function renderPopup(station, origin, live) {
   const { lat, lon } = station;
   const [state, label] = station.statusOnRequest ? liveBadge(station, live) : badge(station);
-  const updated = station.statusOnRequest ? live?.statusUpdatedAt : station.statusUpdatedAt;
-  const meta = [
-    origin && describeDistance(station, origin),
-    updated && `updated ${formatAge(updated)}`,
-  ].filter(Boolean).join(' · ');
+  const meta = [origin && describeDistance(station, origin), describeFreshness(station, live)];
   // "place" opens the pin (so it can be shared, e.g. to a car app); "route" starts directions.
   const place = `https://www.google.com/maps/search/?api=1&query=${lat},${lon}`;
   const route = `https://www.google.com/maps/dir/?api=1&destination=${lat},${lon}`;
@@ -25,7 +22,8 @@ export function renderPopup(station, origin, live) {
       <strong>${escapeHtml(station.operator)}</strong>
       <span class="badge badge-${state}">${escapeHtml(label)}</span>
     </div>
-    <p class="popup-meta">${escapeHtml(meta)}</p>
+    <p class="popup-meta">${escapeHtml(meta.filter(Boolean).join(' · '))}</p>
+    <p class="popup-meta">${escapeHtml(describeBusy(station, live) ?? '')}</p>
     <div class="popup-actions">
       <a class="button" href="${place}" target="_blank" rel="noopener">Google Maps</a>
       <a class="button button-primary" href="${route}" target="_blank" rel="noopener">Route</a>
@@ -43,7 +41,7 @@ function liveBadge(station, live) {
     case 'done':
       if (live.checked >= total) return [live.free > 0 ? 'free' : 'busy', `${live.free}/${total} free`];
       if (live.free > 0) return ['free', 'Free now'];
-      return ['busy', `${live.checked} of ${total} checked, none free`];
+      return ['few', `${live.checked} of ${total} checked, none free`];
     case 'failed':
       return ['unknown', 'Live status unavailable'];
     case 'busy':
@@ -63,10 +61,39 @@ function describeDistance(station, origin) {
   return origin.name ? `${distance} from ${origin.name}` : `${distance} away`;
 }
 
+function describeFreshness(station, live) {
+  if (station.statusOnRequest) return live?.checkedAt && `checked ${formatAge(live.checkedAt)}`;
+  // With nothing free, the last change also bounds how long everything has been busy (see describeBusy).
+  if (station.freeSockets === 0 && !station.points) return null;
+  return station.statusUpdatedAt && `updated ${formatAge(station.statusUpdatedAt)}`;
+}
+
+/**
+ * How long sockets have been busy: per point where the feed reports it ("Busy for 25 min · 3 h"),
+ * otherwise, with nothing free, the time since the station last changed: every socket has been busy
+ * at least that long.
+ */
+function describeBusy(station, live) {
+  const points = station.statusOnRequest ? live?.points : station.points;
+  if (points) {
+    const busy = points.filter((p) => !p.free && p.since).map((p) => p.since).sort((a, b) => b - a);
+    return busy.length ? `Busy for ${busy.map(formatDuration).join(' · ')}` : null;
+  }
+  if (station.freeSockets === 0 && station.statusUpdatedAt) {
+    return `All busy, no change for ${formatDuration(station.statusUpdatedAt)}`;
+  }
+  return null;
+}
+
 function formatAge(date) {
-  const minutes = Math.round((Date.now() - date) / 60_000);
-  if (minutes < 1) return 'just now';
-  if (minutes < 60) return `${minutes} min ago`;
-  if (minutes < 48 * 60) return `${Math.round(minutes / 60)} h ago`;
-  return `${Math.round(minutes / 1440)} days ago`;
+  const duration = formatDuration(date);
+  return duration === 'under a minute' ? 'just now' : `${duration} ago`;
+}
+
+function formatDuration(since) {
+  const minutes = Math.round((Date.now() - since) / 60_000);
+  if (minutes < 1) return 'under a minute';
+  if (minutes < 60) return `${minutes} min`;
+  if (minutes < 48 * 60) return `${Math.round(minutes / 60)} h`;
+  return `${Math.round(minutes / 1440)} days`;
 }

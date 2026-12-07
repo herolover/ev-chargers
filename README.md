@@ -91,7 +91,9 @@ status only one charging point at a time, at most one request per 10 s per IP: a
 - Locations are downloaded once a day (~18 pages, ~3 minutes) and Belgian stations show grey `?/N` pins.
 - Opening one asks the server for its live status (`/api/stations/<id>/status`). One background worker checks
   its charging points one at a time and stops at the first free one ("Free now"), or after 6 (~1 minute).
-  Results are shared for 3 minutes. At most 10 lookups wait at once; each IP may start 5, then 1 a minute.
+  Results stay in memory for 15 minutes and colour the pin for everyone (`1+/4` green: at least one free;
+  `0?/8` amber: the points checked were busy, not all were checked). Opening a station re-checks it once its
+  result is 3 minutes old. At most 10 lookups wait at once; each IP may start 5, then 1 a minute.
 - Every request to the API, locations and statuses alike, goes through one pacer (one request per 11 s,
   longer after a `429`), so we stay inside Eco-Movement's limits whatever visitors do.
 - "Free only" hides Belgian stations, since their status isn't known until opened.
@@ -165,6 +167,10 @@ reaches your connection, e.g. by putting the site behind Cloudflare's proxy.
 - The bottom bar switches where distances are measured from: **Me** (live location) or a saved place
   ("350 m from Work"). When signed in: **+** then a tap on the map adds a place. Drag a place's marker to move
   it, or tap it to remove it. The round initial is your account (tap to sign out).
+- How long sockets have been busy: where the feed reports times per charging point (Belgium after a lookup,
+  Eco-Movement Luxembourg), the popup lists them ("Busy for 25 min · 7 h"). NDW (NL) only reports one time per
+  station, so a fully busy NL station shows "All busy, no change for 3 h": every socket has been taken at
+  least that long. Chargy reports no times.
 - "Updated" in a popup is the last status change the operator reported. A long time can be normal for a street
   charger, but not for a busy fast-charging hub.
 

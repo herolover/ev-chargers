@@ -12,13 +12,24 @@ Station in protocol form (see viewport.py for the /api/stations document):
     "totalSockets": 2,                           # all sockets, incl. occupied or out of order
     "fast": false,                               # has DC / >= 50 kW charging
     "statusUpdatedAt": "2026-12-04T21:03:57Z",   # last status change, or null if unknown
-    "statusOnRequest": false                     # live status can be asked for: /api/stations/<id>/status
-  }
+    "statusOnRequest": false,                    # live status can be asked for: /api/stations/<id>/status
+    "points": [{"free": false, "since": "2026-12-07T19:50:02Z"}]   # optional: per charging point, when the
+  }                                                                # feed reports it (since: last change or null)
 """
 from dataclasses import dataclass
 from datetime import datetime, timezone
 
 UNKNOWN_OPERATOR = "Unknown operator"
+
+
+@dataclass
+class Point:
+    """One charging point, for feeds that report status per point."""
+    free: bool
+    since: datetime | None = None  # its last status change
+
+    def to_protocol(self):
+        return {"free": self.free, "since": format_timestamp(self.since)}
 
 
 @dataclass
@@ -33,6 +44,7 @@ class Station:
     status_updated_at: datetime | None = None
     # Charging point ids the feed's lookup_status() can check one by one (feeds without bulk status).
     status_lookup_ids: tuple = ()
+    points: tuple = ()  # Point per charging point, when the feed reports them
 
     def __post_init__(self):
         self.lat, self.lon = round(float(self.lat), 6), round(float(self.lon), 6)
@@ -51,6 +63,7 @@ class Station:
             "fast": self.fast,
             "statusUpdatedAt": format_timestamp(self.status_updated_at),
             "statusOnRequest": bool(self.status_lookup_ids),
+            **({"points": [point.to_protocol() for point in self.points]} if self.points else {}),
         }
 
 

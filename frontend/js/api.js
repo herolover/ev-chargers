@@ -15,6 +15,12 @@ const PROTOCOL_VERSION = 2;
  * @property {boolean} fast
  * @property {Date|null} statusUpdatedAt  last status change, if the source reports it
  * @property {boolean} statusOnRequest    live status can be looked up with fetchLiveStatus()
+ * @property {LiveStatus|null} live       the last lookup, if one finished in the last 15 minutes
+ * @property {Point[]|null} points        per charging point, when the feed reports them
+ *
+ * @typedef {Object} Point
+ * @property {boolean} free
+ * @property {Date|null} since            its last status change
  *
  * @typedef {Object} LiveStatus  a lookup's progress; checks stop at the first free charging point
  * @property {'queued'|'checking'|'done'|'failed'|'busy'} state   busy: server has too many lookups waiting
@@ -22,7 +28,8 @@ const PROTOCOL_VERSION = 2;
  * @property {number} checked    charging points checked so far
  * @property {number} total      charging points at the station
  * @property {number} free       free among those checked
- * @property {Date|null} statusUpdatedAt
+ * @property {Point[]} points    the checked charging points
+ * @property {Date|null} checkedAt  when a finished lookup finished
  *
  * @typedef {Object} Cluster  many stations summed up, when an area holds too many to send
  * @property {number} lat
@@ -89,21 +96,29 @@ function toStation(s) {
     fast: s.fast,
     statusUpdatedAt: s.statusUpdatedAt ? new Date(s.statusUpdatedAt) : null,
     statusOnRequest: Boolean(s.statusOnRequest),
+    live: s.live ? toLiveStatus(s.live) : null,
+    points: s.points ? s.points.map(toPoint) : null,
   };
 }
+
+const toPoint = (p) => ({ free: p.free, since: p.since ? new Date(p.since) : null });
+const toDate = (text) => (text ? new Date(text) : null);
 
 /** Starts (or follows) a live status lookup; call again to see progress. @returns {Promise<LiveStatus>} */
 export async function fetchLiveStatus(stationId) {
   const res = await fetch(`${STATIONS_URL}/${encodeURIComponent(stationId)}/status`, { cache: 'no-store' });
-  if (!res.ok) return { state: 'failed', ahead: 0, checked: 0, total: 0, free: 0, statusUpdatedAt: null };
-  const s = await res.json();
+  return toLiveStatus(res.ok ? await res.json() : { state: 'failed' });
+}
+
+function toLiveStatus(s) {
   return {
     state: s.state,
     ahead: s.ahead ?? 0,
     checked: s.checked ?? 0,
     total: s.total ?? 0,
     free: s.free ?? 0,
-    statusUpdatedAt: s.statusUpdatedAt ? new Date(s.statusUpdatedAt) : null,
+    points: (s.points ?? []).map(toPoint),
+    checkedAt: toDate(s.checkedAt),
   };
 }
 

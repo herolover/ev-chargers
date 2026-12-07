@@ -4,7 +4,7 @@ DATEX II v3: one file with locations, one with live statuses, joined by site id.
 """
 import xml.etree.ElementTree as ET
 
-from ..model import Station, parse_timestamp
+from ..model import Point, Station, parse_timestamp
 
 from .common import download, local_name
 
@@ -26,7 +26,7 @@ def parse(locations_raw, statuses_raw):
         points = list(_children_named(site, "refillPoint"))
         if not points:
             continue
-        status = statuses.get(site.get("id"), {"free": 0, "updated": None})
+        status = statuses.get(site.get("id"), {"free": 0, "updated": None, "points": ()})
         stations.append(Station(
             id=f"LU-eco-{site.get('id')}",
             lat=_first_text(site, "latitude"),
@@ -36,20 +36,30 @@ def parse(locations_raw, statuses_raw):
             total_sockets=len(points),
             fast=any((_first_text(p, "chargingMode") or "").endswith("DC") for p in points),
             status_updated_at=parse_timestamp(status["updated"]),
+            points=status["points"] if len(status["points"]) == len(points) else (),
         ))
     return stations
 
 
 def _site_statuses(root):
-    """site id -> {"free": available charging points, "updated": ISO timestamp}"""
+    """site id -> {"free": available charging points, "updated": ISO timestamp, "points": (Point, ...)}"""
     result = {}
     for site in _children_named(root, "energyInfrastructureSiteStatus"):
         reference = next(_children_named(site, "reference"))
         result[reference.get("id")] = {
             "free": sum(e.text == "available" for e in _children_named(site, "status")),
             "updated": _first_text(site, "lastUpdated"),
+            "points": tuple(point for station in _children_named(site, "energyInfrastructureStationStatus")
+                            for point in _points(station)),
         }
     return result
+
+
+def _points(station_status):
+    """Times are reported per station: they date a point's status only when it's the station's only point."""
+    statuses = [e.text for e in _children_named(station_status, "status")]
+    since = parse_timestamp(_first_text(station_status, "lastUpdated")) if len(statuses) == 1 else None
+    return [Point(free=status == "available", since=since) for status in statuses]
 
 
 def _operator(site):

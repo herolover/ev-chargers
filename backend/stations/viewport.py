@@ -6,7 +6,8 @@ Protocol (version 2), GET /api/stations?bbox=<west>,<south>,<east>,<north>&zoom=
 {
   "version": 2,
   "generatedAt": "2026-12-05T12:30:00Z",   # when the server last refreshed the data
-  "stations": [ ...Station.to_protocol()... ]          # when the area holds <= MAX_STATIONS matches
+  "stations": [ ...Station.to_protocol()... ]          # when the area holds <= MAX_STATIONS matches;
+                                                       # + "live" (see live_status.py) if recently looked up
   -- or --
   "clusters": [                                        # otherwise: an approximation, one per grid cell
     {"lat": 52.1, "lon": 4.9, "stations": 120, "freeSockets": 80, "totalSockets": 260}

@@ -92,8 +92,10 @@ export function createMap(element, { popupContent, onAreaChange, onStationOpen }
   }
 
   function createMarker(station) {
-    const marker = L.marker([station.lat, station.lon], { icon: stationIcon(station) });
+    const pin = stationPin(station);
+    const marker = L.marker([station.lat, station.lon], { icon: divIcon(pin) });
     marker.station = station;
+    marker.pin = pin;
     marker.bindPopup((layer) => popupContent(layer.station), POPUP_OPTIONS);
     marker.on('popupopen', () => {
       openMarker = marker;
@@ -109,11 +111,12 @@ export function createMap(element, { popupContent, onAreaChange, onStationOpen }
   }
 
   function updateMarker(marker, station) {
-    const previous = marker.station;
-    const changed = previous.freeSockets !== station.freeSockets || previous.totalSockets !== station.totalSockets
-      || previous.fast !== station.fast;
+    const pin = stationPin(station);
     marker.station = station;
-    if (changed) marker.setIcon(stationIcon(station));
+    if (pin !== marker.pin) {
+      marker.pin = pin;
+      marker.setIcon(divIcon(pin));
+    }
     if (marker.isPopupOpen()) marker.getPopup().update();
   }
 
@@ -164,13 +167,26 @@ export function createMap(element, { popupContent, onAreaChange, onStationOpen }
   return { area, render, updateOpenPopup, showUser, showPlaces, pickPoint, centerOn };
 }
 
-function stationIcon(station) {
+// Pin html: "free/total", coloured by whether anything is free. Stations without live status in the data are
+// grey ("?/total") until someone looks them up; a lookup stops at the first free point, hence "1+/4", and
+// "0?/8" (amber) when the points checked were all busy but not every point was checked.
+function stationPin(station) {
   const fast = station.fast ? ' pin-fast' : '';
-  if (station.freeSockets === null) {
-    return divIcon(`<div class="pin pin-unknown${fast}" title="Tap for live status">?/${station.totalSockets}</div>`);
+  const { live } = station;
+  let state;
+  let label;
+  if (station.freeSockets !== null) {
+    [state, label] = [station.freeSockets > 0 ? 'free' : 'busy', `${station.freeSockets}/${station.totalSockets}`];
+  } else if (!live) {
+    [state, label] = ['unknown', `?/${station.totalSockets}`];
+  } else if (live.checked >= station.totalSockets) {
+    [state, label] = [live.free > 0 ? 'free' : 'busy', `${live.free}/${station.totalSockets}`];
+  } else if (live.free > 0) {
+    [state, label] = ['free', `${live.free}+/${station.totalSockets}`];
+  } else {
+    [state, label] = ['few', `0?/${station.totalSockets}`];
   }
-  const state = station.freeSockets > 0 ? 'free' : 'busy';
-  return divIcon(`<div class="pin pin-${state}${fast}">${station.freeSockets}/${station.totalSockets}</div>`);
+  return `<div class="pin pin-${state}${fast}">${label}</div>`;
 }
 
 // Clusters made in the browser (from stations) look the same as the server's.

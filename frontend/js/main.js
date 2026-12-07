@@ -21,9 +21,9 @@ const state = {
 };
 
 const statusEl = document.getElementById('status');
-const liveStatus = new Map(); // station id -> LiveStatus, for stations whose status is looked up on request
+const liveStatus = new Map(); // station id -> LiveStatus of the lookup followed while its popup is open
 const map = createMap(document.getElementById('map'), {
-  popupContent: (station) => renderPopup(station, currentOrigin(), liveStatus.get(station.id)),
+  popupContent: (station) => renderPopup(station, currentOrigin(), liveStatus.get(station.id) ?? station.live),
   onAreaChange: loadArea,
   onStationOpen: followLiveStatus,
 });
@@ -74,19 +74,22 @@ function showStatus(text, isError = false) {
 let following = 0; // bumped whenever a popup opens or closes: stops the previous polling loop
 
 // Asks the server for the station's live status and keeps polling until the lookup ends or the popup closes.
+// The server re-checks only results older than 3 minutes; newer ones come straight back.
 async function followLiveStatus(station) {
   const ticket = ++following;
   if (!station?.statusOnRequest) return;
+  liveStatus.delete(station.id); // show the last result (station.live) until this lookup answers
   while (ticket === following) {
     let status;
     try {
       status = await fetchLiveStatus(station.id);
     } catch {
-      status = { state: 'failed', ahead: 0, checked: 0, total: 0, free: 0, statusUpdatedAt: null };
+      status = { state: 'failed', ahead: 0, checked: 0, total: 0, free: 0, points: [], checkedAt: null };
     }
     if (ticket !== following) return;
     liveStatus.set(station.id, status);
     map.updateOpenPopup();
+    if (status.state === 'done') return loadArea(); // recolours the pin (the server now includes the result)
     if (status.state !== 'queued' && status.state !== 'checking') return;
     await new Promise((resolve) => setTimeout(resolve, LIVE_STATUS_POLL_MS));
   }

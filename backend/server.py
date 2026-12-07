@@ -34,6 +34,7 @@ import socket
 import secrets
 import ssl
 import subprocess
+import sys
 import threading
 from functools import partial
 from http.cookies import SimpleCookie
@@ -173,13 +174,16 @@ class Handler(SimpleHTTPRequestHandler):
         except InvalidView as err:
             return self.send_error(400, str(err))
         # Same server run + same data version + same area = same answer: let the browser revalidate for free.
-        key = f"{BOOT_ID}|{snapshot.generated_at}|{sorted(query.items())}"
+        key = f"{BOOT_ID}|{snapshot.generated_at}|{self.status_checker.version}|{sorted(query.items())}"
         etag = '"' + hashlib.sha256(key.encode()).hexdigest()[:16] + '"'
         if self.headers.get("If-None-Match") == etag:
             self.send_response(304)
             self.send_header("ETag", etag)
             return self.end_headers()
-        body = json.dumps(snapshot.view(query), separators=(",", ":")).encode()
+        document = snapshot.view(query)
+        if "stations" in document:
+            document["stations"] = self.status_checker.annotate(document["stations"])  # recent live lookups
+        body = json.dumps(document, separators=(",", ":")).encode()
         self.send_response(200)
         self.send_header("Content-Type", "application/json")
         if "gzip" in self.headers.get("Accept-Encoding", ""):
@@ -332,6 +336,11 @@ class BoundedThreadingHTTPServer(ThreadingHTTPServer):
         except Exception:
             self.slots.release()
             raise
+
+    def handle_error(self, request, client_address):
+        if isinstance(sys.exc_info()[1], (BrokenPipeError, ConnectionResetError)):
+            return  # the browser gave up on the request (e.g. the map moved on): nothing to log
+        super().handle_error(request, client_address)
 
     def process_request_thread(self, request, client_address):
         try:
