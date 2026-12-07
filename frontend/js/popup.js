@@ -63,14 +63,19 @@ function liveBadge(station, live) {
 /**
  * One row per socket state, identical rows merged: "● In use · 6 h ×8". Free first, then in use
  * (most recently taken first), then out of order. The time is the socket's last update.
+ *
+ * Some operators (e.g. Tesla) update all sockets of a station at once, so every socket has the same time,
+ * which says nothing about when each one was taken: then no durations, just when that update was.
  */
 function renderPoints(points) {
+  const times = new Set(points.map((p) => p.since?.getTime()));
+  const batched = points.length > 1 && times.size === 1 && points[0].since;
   const sorted = [...points].sort((a, b) =>
     POINT_ORDER[a.status] - POINT_ORDER[b.status] || (b.since ?? 0) - (a.since ?? 0));
   const rows = [];
   for (const point of sorted) {
     // Free and out-of-order sockets: how long doesn't matter much, group them all.
-    const duration = point.status === 'occupied' && point.since ? formatDuration(point.since) : null;
+    const duration = point.status === 'occupied' && point.since && !batched ? formatDuration(point.since) : null;
     const previous = rows[rows.length - 1];
     if (previous && previous.status === point.status && previous.duration === duration) previous.count += 1;
     else rows.push({ status: point.status, duration, count: 1 });
@@ -80,7 +85,10 @@ function renderPoints(points) {
         <span>${POINT_LABEL[status]}${duration ? ` · ${escapeHtml(duration)}` : ''}</span>
         ${count > 1 ? `<span class="point-count">×${count}</span>` : ''}
       </li>`);
-  return `<ul class="points">${items.join('')}</ul>`;
+  const note = batched
+    ? `<p class="popup-meta">Operator updates all sockets at once, last ${formatAge(points[0].since)}</p>`
+    : '';
+  return `<ul class="points">${items.join('')}</ul>${note}`;
 }
 
 function describeDistance(station, origin) {
