@@ -14,7 +14,7 @@ Station in protocol form (see viewport.py for the /api/stations document):
     "statusUpdatedAt": "2026-12-04T21:03:57Z",   # last status change, or null if unknown
     "statusOnRequest": false,                    # live status can be asked for: /api/stations/<id>/status
     "points": [{"status": "occupied", "since": "2026-12-07T19:50:02Z"}]   # optional: per charging point when the
-  }                          # feed reports it; status: free | occupied | unavailable; since: last update or null
+  }                # feed reports it; status: free | occupied | unavailable | unknown; since: last update or null
 """
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -22,25 +22,25 @@ from datetime import datetime, timezone
 UNKNOWN_OPERATOR = "Unknown operator"
 
 
-FREE, OCCUPIED, UNAVAILABLE = "free", "occupied", "unavailable"
+FREE, OCCUPIED, UNAVAILABLE, UNKNOWN = "free", "occupied", "unavailable", "unknown"
 _OCCUPIED = {"charging", "occupied", "blocked", "reserved"}
 
 
 def point_status(feed_status):
-    """A feed's status word (OCPI 'CHARGING', DATEX 'charging', 'outOfOrder', ...) -> FREE, OCCUPIED or UNAVAILABLE.
-
-    Unavailable covers out of order, inoperative and unknown: not free, but not someone charging either.
-    """
+    """A feed's status word (OCPI 'CHARGING', DATEX 'charging', 'outOfOrder', ...) -> one of
+    FREE, OCCUPIED, UNAVAILABLE (out of order, inoperative) or UNKNOWN (the operator sends no status)."""
     word = (feed_status or "").replace("_", "").lower()
     if word == "available":
         return FREE
-    return OCCUPIED if word in _OCCUPIED else UNAVAILABLE
+    if word in _OCCUPIED:
+        return OCCUPIED
+    return UNKNOWN if word in ("", "unknown") else UNAVAILABLE
 
 
 @dataclass
 class Point:
     """One charging point, for feeds that report status per point."""
-    status: str  # FREE, OCCUPIED or UNAVAILABLE
+    status: str  # FREE, OCCUPIED, UNAVAILABLE or UNKNOWN
     since: datetime | None = None  # when the feed last updated it (in practice: its last status change)
 
     def to_protocol(self):

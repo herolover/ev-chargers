@@ -2,6 +2,9 @@
 import { distanceKm, formatDistance } from './geo.js';
 import { escapeHtml } from './html.js';
 
+const POINT_ORDER = { free: 0, occupied: 1, unavailable: 2, unknown: 3 };
+const POINT_LABEL = { free: 'Free', occupied: 'In use', unavailable: 'Out of order', unknown: 'No status' };
+
 /**
  * @param {import('./api.js').Station} station
  * @param {{lat: number, lon: number, name: string|null}|null} origin  where distance is measured from:
@@ -11,8 +14,9 @@ import { escapeHtml } from './html.js';
  */
 export function renderPopup(station, origin, live) {
   const { lat, lon } = station;
-  const [state, label] = station.statusOnRequest ? liveBadge(station, live) : badge(station);
+  const [state, label, loading] = station.statusOnRequest ? liveBadge(station, live) : badge(station);
   const meta = [origin && describeDistance(station, origin), describeFreshness(station, live)];
+  const points = station.statusOnRequest ? live?.points : station.points;
   // "place" opens the pin (so it can be shared, e.g. to a car app); "route" starts directions.
   const place = `https://www.google.com/maps/search/?api=1&query=${lat},${lon}`;
   const route = `https://www.google.com/maps/dir/?api=1&destination=${lat},${lon}`;
@@ -20,10 +24,10 @@ export function renderPopup(station, origin, live) {
   return `
     <div class="popup-head">
       <strong>${escapeHtml(station.operator)}</strong>
-      <span class="badge badge-${state}">${escapeHtml(label)}</span>
+      <span class="badge badge-${state}">${loading ? '<span class="spinner" aria-hidden="true"></span>' : ''}${escapeHtml(label)}</span>
     </div>
     <p class="popup-meta">${escapeHtml(meta.filter(Boolean).join(' · '))}</p>
-    <p class="popup-meta">${escapeHtml(describeBusy(station, live) ?? '')}</p>
+    ${points?.length ? renderPoints(points) : `<p class="popup-meta">${escapeHtml(describeAllBusy(station) ?? '')}</p>`}
     <div class="popup-actions">
       <a class="button" href="${place}" target="_blank" rel="noopener">Google Maps</a>
       <a class="button button-primary" href="${route}" target="_blank" rel="noopener">Route</a>
@@ -31,7 +35,8 @@ export function renderPopup(station, origin, live) {
 }
 
 function badge(station) {
-  return [station.freeSockets > 0 ? 'free' : 'busy', `${station.freeSockets}/${station.totalSockets} free`];
+  if (station.freeSockets === null) return ['unknown', 'No live status', false];
+  return [station.freeSockets > 0 ? 'free' : 'busy', `${station.freeSockets}/${station.totalSockets} free`, false];
 }
 
 // The lookup stops at the first free charging point, so "free" often means "at least one".
@@ -39,21 +44,43 @@ function liveBadge(station, live) {
   const total = station.totalSockets;
   switch (live?.state) {
     case 'done':
-      if (live.checked >= total) return [live.free > 0 ? 'free' : 'busy', `${live.free}/${total} free`];
-      if (live.free > 0) return ['free', 'Free now'];
-      return ['few', `${live.checked} of ${total} checked, none free`];
+      if (live.checked >= total) return [live.free > 0 ? 'free' : 'busy', `${live.free}/${total} free`, false];
+      if (live.free > 0) return ['free', 'Free now', false];
+      return ['few', `${live.checked} of ${total} checked, none free`, false];
     case 'failed':
-      return ['unknown', 'Live status unavailable'];
+      return ['unknown', 'Live status unavailable', false];
     case 'busy':
-      return ['unknown', 'Too many lookups, try again soon'];
+      return ['unknown', 'Too many lookups, try again soon', false];
     case 'queued':
-      if (live.ahead > 0) return ['unknown', `Waiting (${live.ahead} ahead)…`];
-      return ['unknown', 'Checking…'];
+      return ['unknown', live.ahead > 0 ? `Waiting, ${live.ahead} ahead` : 'Checking', true];
     case 'checking':
-      return ['unknown', `Checking (${live.checked}/${total})…`];
+      return ['unknown', `Checking ${Math.min(live.checked + 1, total)} of ${total}`, true];
     default:
-      return ['unknown', 'Checking…'];
+      return ['unknown', 'Checking', true];
   }
+}
+
+/**
+ * One row per socket state, identical rows merged: "● In use · 6 h ×8". Free first, then in use
+ * (most recently taken first), then out of order. The time is the socket's last update.
+ */
+function renderPoints(points) {
+  const sorted = [...points].sort((a, b) =>
+    POINT_ORDER[a.status] - POINT_ORDER[b.status] || (b.since ?? 0) - (a.since ?? 0));
+  const rows = [];
+  for (const point of sorted) {
+    // Free and out-of-order sockets: how long doesn't matter much, group them all.
+    const duration = point.status === 'occupied' && point.since ? formatDuration(point.since) : null;
+    const previous = rows[rows.length - 1];
+    if (previous && previous.status === point.status && previous.duration === duration) previous.count += 1;
+    else rows.push({ status: point.status, duration, count: 1 });
+  }
+  const items = rows.map(({ status, duration, count }) => `
+      <li class="point point-${status}">
+        <span>${POINT_LABEL[status]}${duration ? ` · ${escapeHtml(duration)}` : ''}</span>
+        ${count > 1 ? `<span class="point-count">×${count}</span>` : ''}
+      </li>`);
+  return `<ul class="points">${items.join('')}</ul>`;
 }
 
 function describeDistance(station, origin) {
@@ -63,30 +90,17 @@ function describeDistance(station, origin) {
 
 function describeFreshness(station, live) {
   if (station.statusOnRequest) return live?.checkedAt && `checked ${formatAge(live.checkedAt)}`;
-  // With nothing free, the last change also bounds how long everything has been busy (see describeBusy).
-  if (station.freeSockets === 0 && !station.points) return null;
+  if (station.points) return null; // each socket shows its own time
+  // With nothing free, the last change also bounds how long everything has been busy (see describeAllBusy).
+  if (station.freeSockets === 0) return null;
   return station.statusUpdatedAt && `updated ${formatAge(station.statusUpdatedAt)}`;
 }
 
-/**
- * How long sockets have been in use: per point where the feed reports it ("In use for 25 min · 3 h",
- * shortest first), otherwise, with nothing free, the time since the station last changed: every socket
- * has been taken at least that long. Out-of-order points are counted separately.
- */
-function describeBusy(station, live) {
-  const points = station.statusOnRequest ? live?.points : station.points;
-  if (points) {
-    const inUse = points.filter((p) => p.status === 'occupied' && p.since).map((p) => p.since).sort((a, b) => b - a);
-    const broken = points.filter((p) => p.status === 'unavailable').length;
-    return [
-      inUse.length && `In use for ${inUse.map(formatDuration).join(' · ')}`,
-      broken && `${broken} out of order`,
-    ].filter(Boolean).join(' · ') || null;
-  }
-  if (station.freeSockets === 0 && station.statusUpdatedAt) {
-    return `All busy, no change for ${formatDuration(station.statusUpdatedAt)}`;
-  }
-  return null;
+// Feeds with only a station-wide time: with nothing free and no change for X, every socket has been taken
+// at least that long.
+function describeAllBusy(station) {
+  if (station.freeSockets !== 0 || !station.statusUpdatedAt) return null;
+  return `All busy, no change for ${formatDuration(station.statusUpdatedAt)}`;
 }
 
 function formatAge(date) {

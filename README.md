@@ -173,10 +173,11 @@ reaches your connection, e.g. by putting the site behind Cloudflare's proxy.
 - The bottom bar switches where distances are measured from: **Me** (live location) or a saved place
   ("350 m from Work"). When signed in: **+** then a tap on the map adds a place. Drag a place's marker to move
   it, or tap it to remove it. The round initial is your account (tap to sign out).
-- How long sockets have been in use: where the feed reports each charging point's last update (NL, Belgium
-  after a lookup, Eco-Movement Luxembourg), the popup lists the occupied ones, shortest first ("In use for
-  13 min · 5 h"), and counts out-of-order ones separately. The time is the point's last update, which in
-  practice is its last status change. Chargy reports no times.
+- Sockets: where the feed reports each charging point (NL, Belgium after a lookup, Eco-Movement Luxembourg),
+  the popup lists them, one row per state with identical rows merged: "Free ×2", "In use · 13 min",
+  "In use · 6 h ×8", "Out of order", "No status" (the operator sends none; a station with no status at all is a
+  grey `?/N` pin). The time is the socket's last update, in practice its last status change. Chargy reports no
+  times. A spinner in the badge means a live lookup is running.
 - "Updated" in a popup is the last status change the operator reported. A long time can be normal for a street
   charger, but not for a busy fast-charging hub.
 

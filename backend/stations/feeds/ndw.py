@@ -6,7 +6,7 @@ regenerated every minute. It's 180 MB of JSON, so it's read one location at a ti
 import gzip
 import io
 
-from ..model import FREE, Point, Station, parse_timestamp, point_status
+from ..model import FREE, UNKNOWN, Point, Station, parse_timestamp, point_status
 
 from .common import FAST_KW, download, iter_json_array
 
@@ -33,7 +33,8 @@ def parse_location(location):
         lat=coordinates["latitude"],
         lon=coordinates["longitude"],
         operator=(location.get("operator") or {}).get("name"),
-        free_sockets=sum(point.status == FREE for point in points),
+        # No status for any point (the operator doesn't send it): unknown, not "0 free".
+        free_sockets=None if all(p.status == UNKNOWN for p in points) else sum(p.status == FREE for p in points),
         total_sockets=len(points),
         fast=any(_is_fast(connector) for evse in evses for connector in evse.get("connectors") or []),
         status_updated_at=max(updated, default=None),

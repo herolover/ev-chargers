@@ -19,7 +19,7 @@ const PROTOCOL_VERSION = 2;
  * @property {Point[]|null} points        per charging point, when the feed reports them
  *
  * @typedef {Object} Point
- * @property {'free'|'occupied'|'unavailable'} status   unavailable: out of order or unknown
+ * @property {'free'|'occupied'|'unavailable'|'unknown'} status   unavailable: out of order; unknown: no status sent
  * @property {Date|null} since            its last update (in practice: its last status change)
  *
  * @typedef {Object} LiveStatus  a lookup's progress; checks stop at the first free charging point
