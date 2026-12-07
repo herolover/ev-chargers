@@ -1,8 +1,8 @@
-// The only place that knows the /api/stations protocol (defined in backend/stations/model.py).
-// Everything else in the app works with the Station objects returned here.
+// The only place that knows the /api/stations protocol (defined in backend/stations/viewport.py).
+// Everything else in the app works with the objects returned here.
 
 const STATIONS_URL = '/api/stations';
-const PROTOCOL_VERSION = 1;
+const PROTOCOL_VERSION = 2;
 
 /**
  * @typedef {Object} Station
@@ -14,6 +14,20 @@ const PROTOCOL_VERSION = 1;
  * @property {number} totalSockets
  * @property {boolean} fast
  * @property {Date|null} statusUpdatedAt  last status change, if the source reports it
+ *
+ * @typedef {Object} Cluster  many stations summed up, when an area holds too many to send
+ * @property {number} lat
+ * @property {number} lon
+ * @property {number} stations
+ * @property {number} freeSockets
+ * @property {number} totalSockets
+ *
+ * @typedef {Object} Area
+ * @property {number} west
+ * @property {number} south
+ * @property {number} east
+ * @property {number} north
+ * @property {number} zoom
  */
 
 /** The server is up but hasn't finished its first data download yet (e.g. right after a restart). */
@@ -23,20 +37,35 @@ export class DataNotReadyError extends Error {
   }
 }
 
-/** @returns {Promise<{stations: Station[], generatedAt: Date}>} */
-export async function fetchStations() {
+/**
+ * Chargers in an area: individual stations, or clusters when there are too many.
+ * @param {Area} area
+ * @param {{freeOnly: boolean, fastOnly: boolean}} filters
+ * @param {AbortSignal} signal
+ * @returns {Promise<{generatedAt: Date, stations: Station[]|null, clusters: Cluster[]|null}>}
+ */
+export async function fetchArea(area, filters, signal) {
+  const round = (value) => value.toFixed(4); // ~10 m: keeps URLs short and repeatable
+  const params = new URLSearchParams({
+    bbox: [area.west, area.south, area.east, area.north].map(round).join(','),
+    zoom: area.zoom,
+  });
+  if (filters.freeOnly) params.set('free', '1');
+  if (filters.fastOnly) params.set('fast', '1');
+
   // 'no-cache' revalidates with the server's ETag: unchanged data costs a tiny 304, not a re-download.
-  const res = await fetch(STATIONS_URL, { cache: 'no-cache' });
+  const res = await fetch(`${STATIONS_URL}?${params}`, { cache: 'no-cache', signal });
   if (res.status === 503) throw new DataNotReadyError();
-  if (res.status === 429) throw new Error('too many downloads from your network, retrying in a minute');
+  if (res.status === 429) throw new Error('too many requests from your network, retrying in a minute');
   if (!res.ok) throw new Error(`Data request failed (${res.status})`);
   const document = await res.json();
   if (document.version !== PROTOCOL_VERSION) {
     throw new Error(`Unsupported data version ${document.version}, reload the page`);
   }
   return {
-    stations: document.stations.map(toStation),
     generatedAt: new Date(document.generatedAt),
+    stations: document.stations ? document.stations.map(toStation) : null,
+    clusters: document.clusters ? document.clusters.map(toCluster) : null,
   };
 }
 
@@ -51,4 +80,8 @@ function toStation(s) {
     fast: s.fast,
     statusUpdatedAt: s.statusUpdatedAt ? new Date(s.statusUpdatedAt) : null,
   };
+}
+
+function toCluster(c) {
+  return { lat: c.lat, lon: c.lon, stations: c.stations, freeSockets: c.freeSockets, totalSockets: c.totalSockets };
 }

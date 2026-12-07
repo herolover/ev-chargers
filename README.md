@@ -27,8 +27,9 @@ backend/                  Python, standard library only
       ndw.py              NL  NDW (national access point)  GeoJSON
       chargy.py           LU  Chargy network               KML
       eco_movement.py     LU  Eco-Movement (national AP)  DATEX II
-    model.py              the normalised Station and the /api/stations protocol
-    aggregator.py         refreshes the feeds and combines them
+    model.py              the normalised Station
+    aggregator.py         refreshes the feeds and combines them into an in-memory snapshot
+    viewport.py           the /api/stations protocol: stations, or clusters, in a map area
   accounts/               users, sign-in, saved places
     db.py                 SQLite schema and connections (data/app.db)
     auth.py               Google sign-in and login sessions
@@ -46,21 +47,25 @@ deploy/                   homelab compose file and Caddy snippet
 feeds/ndw.py  feeds/chargy.py  feeds/eco_movement.py ─> Station ─> aggregator ─> /api/stations ─> js/api.js
 ```
 
-- **`stations/model.py`**: the single normalised format. It defines `Station` (with its rules:
-  `0 ≤ free ≤ total`, UTC timestamps) and the versioned JSON protocol served at `/api/stations`. Nothing after this
-  point knows which feed a station came from.
+- **`stations/model.py`**: the single normalised format. It defines `Station` with its rules
+  (`0 ≤ free ≤ total`, UTC timestamps). Nothing after this point knows which feed a station came from.
 - **`stations/feeds/`**: one adapter per feed. Each has `NAME` and `fetch() -> list[Station]`. To add a feed,
   write a module and add it to `feeds.ALL`.
 - **`ratelimit.py`**: per-client token buckets (see *Abuse protection*).
 - **`stations/aggregator.py`**: refreshes all feeds in the background every `REFRESH_SECONDS` and combines them
-  into one gzipped document. Each feed's last good result is cached on its own, so a failing feed keeps its
-  previous data and never affects the others.
+  into one in-memory snapshot. Each feed's last good result is cached on disk on its own, so a failing feed keeps
+  its previous data and never affects the others, and a restart serves the cached data straight away.
+- **`stations/viewport.py`**: the versioned protocol served at `/api/stations?bbox=…&zoom=…`. The browser asks
+  only for the area on screen plus a margin. Up to 4,000 matching stations come back individually; above that
+  the area is summed up in grid clusters (about one per 80×80 screen pixels), so the whole country is under 1 KB
+  and a city view at street level about 90 KB. The free/fast filters run on the server.
 - **`accounts/`**: Google sign-in, sessions and per-user places in SQLite (see *Accounts and places*).
-- **`server.py`**: HTTP routing only. Station responses carry an ETag, so clients re-download only when the data
-  has changed.
+- **`server.py`**: HTTP routing only. Station responses are gzipped and carry an ETag, so asking again for the same
+  area costs a tiny `304` until the data changes.
 - **`frontend/js/`**:
-  - `api.js`: the only code that reads the stations protocol; turns it into `Station` objects
-  - `map.js`: map, clustered markers, place markers, user location dot
+  - `api.js`: the only code that reads the stations protocol; turns it into `Station` and `Cluster` objects
+  - `map.js`: map, station markers or server clusters, place markers, user location dot; asks for new data when
+    the view leaves the loaded area (or the zoom changes while showing clusters)
   - `popup.js`: station popup (free count, distance, last update, Google Maps / Route)
   - `geo.js`: geolocation and distance
   - `account.js`: who is signed in; sign out
@@ -120,16 +125,15 @@ Security:
 The site is public, so the server limits how much any one client can cost it (`backend/ratelimit.py`,
 the limits are at the top of `backend/server.py`):
 
-- **Per IP:** 120 requests burst, then 2/s. Full 2.7 MB charger downloads: 6 burst, then 1 every 2 minutes;
-  "unchanged" (304) replies don't count. Sign-in steps: 10 burst, then 1/min. Over the limit → `429` with
+- **Per IP:** 120 requests burst, then 2/s (a map pan is at most one request). Sign-in steps: 10 burst, then 1/min. Over the limit → `429` with
   `Retry-After`. The client IP comes from Caddy's `X-Forwarded-For`; the container publishes no ports, so only
   Caddy can reach it.
 - **Concurrency:** at most 64 requests at once (extra connections are closed), 30 s socket timeout.
-- **Memory:** the charger snapshot is read once per refresh and shared by all requests.
+- **Memory and CPU:** one in-memory snapshot shared by all requests, indexed by longitude. The largest possible
+  area query takes about 0.2 s; the server limits the number of clusters it builds whatever bbox/zoom it gets.
 - **Headers:** Content-Security-Policy, `X-Frame-Options: DENY`, `nosniff`, HSTS, `strict-origin-when-cross-origin` referrers (OSM tiles need one), a generic `Server` header,
   and no directory listings. CDN scripts carry integrity hashes.
-- **Container** (`deploy/compose.yaml`): memory, CPU and process limits, read-only filesystem, no capabilities,
-  `no-new-privileges`.
+- **Container** (`deploy/compose.yaml`): memory, CPU and process limits, read-only filesystem, no capabilities.
 
 These limits stop single sources of junk traffic. A distributed flood (many IPs) has to be stopped before it
 reaches your connection, e.g. by putting the site behind Cloudflare's proxy.
@@ -137,7 +141,7 @@ reaches your connection, e.g. by putting the site behind Cloudflare's proxy.
 ## Reading the map
 
 - Pins show `free/total` sockets. Green means at least one is free, red means none are. ⚡ marks DC fast charging.
-- Clusters show the number of free sockets inside them. Red means none, amber means under 25 %, green means more.
+- Clusters (zoomed out) show the number of free sockets inside them; tap one to zoom in. Red means none, amber means under 25 %, green means more.
 - The bottom bar switches where distances are measured from: **Me** (live location) or a saved place
   ("350 m from Work"). When signed in: **+** then a tap on the map adds a place. Drag a place's marker to move
   it, or tap it to remove it. The round initial is your account (tap to sign out).

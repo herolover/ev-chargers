@@ -1,7 +1,7 @@
 """Serves the web app, the combined charger data and the signed-in user's places.
 
 Routes:
-  GET    /api/stations          charger data (public; see stations/model.py)
+  GET    /api/stations          chargers in a map area (public; see stations/viewport.py)
   GET    /api/me                {"authEnabled": bool, "user": {email, name} | null}
   GET    /api/places            the user's places              (signed in)
   POST   /api/places            add  {name, lat, lon}          (signed in)
@@ -24,10 +24,13 @@ Settings (flags or environment variables):
   ALLOWED_EMAILS                 optional comma-separated list of who may sign in (default: anyone)
 """
 import argparse
+import gzip
+import hashlib
 import json
 import os
 import re
 import socket
+import secrets
 import ssl
 import subprocess
 import threading
@@ -35,6 +38,7 @@ from functools import partial
 from http.cookies import SimpleCookie
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from urllib.parse import parse_qs
 
 from accounts.auth import SESSION_SECONDS, AuthError, GoogleAuth
 from accounts.db import Database
@@ -42,6 +46,7 @@ from accounts.places import InvalidPlace, PlacesRepo
 from ratelimit import RateLimiter
 from stations import feeds
 from stations.aggregator import Aggregator
+from stations.viewport import InvalidView, parse_query
 
 ROOT = Path(__file__).resolve().parent.parent  # project root (runtime folders live here)
 WEB_DIR = ROOT / "frontend"
@@ -51,12 +56,12 @@ SESSION_COOKIE = "session"
 LOGIN_COOKIE = "login"  # holds the sign-in state for the few minutes a Google sign-in takes
 MAX_JSON_BYTES = 4096
 PLACE_PATH = re.compile(r"^/api/places/(\d+)$")
+BOOT_ID = secrets.token_hex(4)  # in ETags: a restart (maybe a new version) never reuses cached answers
 
 # ---- Abuse protection (everything is per client IP) ----
 MAX_CONCURRENT_REQUESTS = 64  # more than this at once: extra connections are closed straight away
 REQUEST_TIMEOUT_SECONDS = 30  # a connection that stalls this long is dropped (slow-loris)
-REQUESTS = RateLimiter(burst=120, per_second=2)  # any request; a page load is ~10
-DOWNLOADS = RateLimiter(burst=6, per_second=1 / 120)  # full 2.7 MB charger snapshots (304s are free)
+REQUESTS = RateLimiter(burst=120, per_second=2)  # any request; a page load is ~10, a map pan 1
 LOGINS = RateLimiter(burst=10, per_second=1 / 60)  # sign-in steps: each callback calls Google
 
 SECURITY_HEADERS = {
@@ -102,7 +107,7 @@ class Handler(SimpleHTTPRequestHandler):
     def do_GET(self):
         path, _, query = self.path.partition("?")
         if path == "/api/stations":
-            self.send_stations()
+            self.send_stations(query)
         elif path == "/api/me":
             user = self.current_user()
             self.send_json(200, {"authEnabled": self.auth is not None, "user": user and _public(user)})
@@ -151,21 +156,28 @@ class Handler(SimpleHTTPRequestHandler):
 
     # ---- Charger data -------------------------------------------------------------
 
-    def send_stations(self):
-        try:
-            body, mtime = self.stations.read()
-        except OSError:
+    def send_stations(self, query_string):
+        snapshot = self.stations.snapshot
+        if snapshot is None:
             return self.send_error(503, "Charger data not downloaded yet, try again shortly")
-        etag = f'"{int(mtime)}"'
+        try:
+            query = parse_query(parse_qs(query_string))
+        except InvalidView as err:
+            return self.send_error(400, str(err))
+        # Same server run + same data version + same area = same answer: let the browser revalidate for free.
+        key = f"{BOOT_ID}|{snapshot.generated_at}|{sorted(query.items())}"
+        etag = '"' + hashlib.sha256(key.encode()).hexdigest()[:16] + '"'
         if self.headers.get("If-None-Match") == etag:
-            self.send_response(304)  # client already has this version: skip the download
+            self.send_response(304)
             self.send_header("ETag", etag)
             return self.end_headers()
-        if not DOWNLOADS.allow(self.client_ip()):
-            return self.too_many_requests(DOWNLOADS)
+        body = json.dumps(snapshot.view(query), separators=(",", ":")).encode()
         self.send_response(200)
         self.send_header("Content-Type", "application/json")
-        self.send_header("Content-Encoding", "gzip")  # browser decompresses for us
+        if "gzip" in self.headers.get("Accept-Encoding", ""):
+            body = gzip.compress(body, compresslevel=5)
+            self.send_header("Content-Encoding", "gzip")  # browser decompresses for us
+        self.send_header("Vary", "Accept-Encoding")
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-cache")  # always revalidate via ETag
         self.send_header("ETag", etag)

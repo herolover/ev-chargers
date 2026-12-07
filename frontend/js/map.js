@@ -1,13 +1,16 @@
-// Leaflet map: station markers in clusters, saved places, and the user's location dot.
+// Leaflet map: chargers (stations, or server clusters when zoomed out), saved places, the user's location dot.
 /* global L */
 import { escapeHtml } from './html.js';
 
 const COVERED_AREA = [[49.4, 3.3], [53.6, 7.3]]; // Netherlands + Luxembourg
 const USER_ZOOM = 15;
+const AREA_MARGIN = 0.5; // load half a screen extra on every side, so small pans need no request
+const CLUSTER_ZOOM_STEP = 2;
 // Keep popups clear of the floating toolbar (top) and places bar + zoom buttons (bottom).
 const POPUP_OPTIONS = { autoPanPaddingTopLeft: [16, 110], autoPanPaddingBottomRight: [70, 80] };
 
-export function createMap(element, popupContent) {
+// popupContent(station) -> html; onAreaChange() is called when the map moves outside the loaded data.
+export function createMap(element, popupContent, onAreaChange) {
   const map = L.map(element, { zoomControl: false }).fitBounds(COVERED_AREA);
   L.control.zoom({ position: 'bottomright' }).addTo(map);
   L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
@@ -20,15 +23,47 @@ export function createMap(element, popupContent) {
     showCoverageOnHover: false,
     maxClusterRadius: 50,
     disableClusteringAtZoom: 15, // street level: show every station
-    iconCreateFunction: clusterIcon,
+    iconCreateFunction: markerClusterIcon,
   }).addTo(map);
 
   const markers = new Map(); // station id -> marker
+  const summaries = L.layerGroup().addTo(map); // server clusters
+  let loaded = null; // {bounds, zoom, clustered} of the data on screen
   const placesLayer = L.layerGroup().addTo(map);
   let userMarker = null;
 
+  map.on('moveend', () => needsData() && onAreaChange());
+
+  function needsData() {
+    if (!loaded) return true;
+    if (!loaded.bounds.contains(map.getBounds())) return true;
+    return loaded.clustered && loaded.zoom !== map.getZoom(); // clusters only fit the zoom they were made for
+  }
+
+  /** The area to load for the current view: what's visible plus a margin. */
+  function area() {
+    const bounds = map.getBounds().pad(AREA_MARGIN);
+    return { west: bounds.getWest(), south: bounds.getSouth(), east: bounds.getEast(), north: bounds.getNorth(), zoom: Math.round(map.getZoom()) };
+  }
+
+  /** Shows what the server returned for an area (see api.js fetchArea). */
+  function render(requested, { stations, clusters }) {
+    loaded = {
+      bounds: L.latLngBounds([requested.south, requested.west], [requested.north, requested.east]),
+      zoom: requested.zoom,
+      clustered: Boolean(clusters),
+    };
+    renderStations(stations ?? []);
+    summaries.clearLayers();
+    for (const cluster of clusters ?? []) {
+      L.marker([cluster.lat, cluster.lon], { icon: clusterIcon(cluster.freeSockets, cluster.totalSockets) })
+        .on('click', () => map.setView([cluster.lat, cluster.lon], map.getZoom() + CLUSTER_ZOOM_STEP))
+        .addTo(summaries);
+    }
+  }
+
   // Syncs markers with the given stations, keeping existing markers (and open popups).
-  function render(stations) {
+  function renderStations(stations) {
     const wanted = new Set(stations.map((s) => s.id));
     const stale = [];
     for (const [id, marker] of markers) {
@@ -104,7 +139,7 @@ export function createMap(element, popupContent) {
     map.setView([lat, lon], Math.max(map.getZoom(), USER_ZOOM));
   }
 
-  return { render, showUser, showPlaces, pickPoint, centerOn };
+  return { area, render, showUser, showPlaces, pickPoint, centerOn };
 }
 
 function stationIcon(station) {
@@ -113,14 +148,19 @@ function stationIcon(station) {
   return divIcon(`<div class="pin pin-${state}${fast}">${station.freeSockets}/${station.totalSockets}</div>`);
 }
 
-// Cluster label = free sockets inside it; colour = how scarce they are.
-function clusterIcon(cluster) {
+// Clusters made in the browser (from stations) look the same as the server's.
+function markerClusterIcon(cluster) {
   let free = 0;
   let total = 0;
   for (const marker of cluster.getAllChildMarkers()) {
     free += marker.station.freeSockets;
     total += marker.station.totalSockets;
   }
+  return clusterIcon(free, total);
+}
+
+// Cluster label = free sockets inside it; colour = how scarce they are.
+function clusterIcon(free, total) {
   const state = free === 0 ? 'busy' : free / total < 0.25 ? 'few' : 'free';
   return divIcon(`<div class="cluster cluster-${state}" title="${free} of ${total} sockets free">${free}</div>`);
 }

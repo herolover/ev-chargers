@@ -1,29 +1,22 @@
-"""The normalised station model and the JSON protocol served at /api/stations.
+"""The normalised station model.
 
 Every feed (see feeds/) converts its own format into `Station` objects; nothing downstream
 (aggregator, HTTP layer, frontend) knows which feed a station came from.
 
-Protocol (version 1):
-{
-  "version": 1,
-  "generatedAt": "2026-12-05T12:30:00Z",          # when the server last refreshed the data
-  "stations": [
-    {
-      "id": "NL-TCB-2FC5D8E2-...",                 # unique across all feeds
-      "lat": 52.36043, "lon": 4.647108,            # WGS84
-      "operator": "TotalEnergies",
-      "freeSockets": 1,                            # sockets available right now
-      "totalSockets": 2,                           # all sockets, incl. occupied or out of order
-      "fast": false,                               # has DC / >= 50 kW charging
-      "statusUpdatedAt": "2026-12-04T21:03:57Z"    # last status change, or null if unknown
-    }
-  ]
-}
+Station in protocol form (see viewport.py for the /api/stations document):
+  {
+    "id": "NL-TCB-2FC5D8E2-...",                 # unique across all feeds
+    "lat": 52.36043, "lon": 4.647108,            # WGS84
+    "operator": "TotalEnergies",
+    "freeSockets": 1,                            # sockets available right now
+    "totalSockets": 2,                           # all sockets, incl. occupied or out of order
+    "fast": false,                               # has DC / >= 50 kW charging
+    "statusUpdatedAt": "2026-12-04T21:03:57Z"    # last status change, or null if unknown
+  }
 """
 from dataclasses import dataclass
 from datetime import datetime, timezone
 
-PROTOCOL_VERSION = 1
 UNKNOWN_OPERATOR = "Unknown operator"
 
 
@@ -55,15 +48,6 @@ class Station:
             "fast": self.fast,
             "statusUpdatedAt": format_timestamp(self.status_updated_at),
         }
-
-
-def payload(protocol_stations, generated_at):
-    """The full /api/stations document. Takes stations already converted with Station.to_protocol()."""
-    return {
-        "version": PROTOCOL_VERSION,
-        "generatedAt": format_timestamp(generated_at),
-        "stations": protocol_stations,
-    }
 
 
 def parse_timestamp(text):
