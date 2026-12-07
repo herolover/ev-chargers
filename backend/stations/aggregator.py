@@ -42,9 +42,15 @@ class Aggregator:
 
     def _refresh(self):
         self.cache_dir.mkdir(exist_ok=True)
-        refreshed = [feed for feed in self.feeds if self._refresh_feed(feed)]
+        refreshed = [feed for feed in self.feeds if self._is_due(feed) and self._refresh_feed(feed)]
         if refreshed:
             self._combine(generated_at=datetime.now(timezone.utc))
+
+    def _is_due(self, feed):
+        """Feeds with their own, longer REFRESH_SECONDS (e.g. daily) skip rounds while their cache is fresh."""
+        path = self._feed_file(feed)
+        min_age = getattr(feed, "REFRESH_SECONDS", 0) - self.interval / 2  # don't miss a round by seconds
+        return not path.exists() or time.time() - path.stat().st_mtime >= min_age
 
     def _refresh_feed(self, feed):
         try:
@@ -52,8 +58,7 @@ class Aggregator:
         except Exception:  # a broken feed must not stop the others
             print(f"Feed {feed.NAME} failed:\n{traceback.format_exc()}", flush=True)
             return False
-        protocol_stations = [station.to_protocol() for station in stations]
-        _write_atomic(self._feed_file(feed), json.dumps(protocol_stations).encode())
+        _write_atomic(self._feed_file(feed), json.dumps([_cached(station, feed) for station in stations]).encode())
         print(f"Feed {feed.NAME}: {len(stations)} stations", flush=True)
         return True
 
@@ -67,6 +72,14 @@ class Aggregator:
 
     def _feed_file(self, feed):
         return self.cache_dir / f"feed-{feed.NAME}.json"
+
+
+def _cached(station, feed):
+    """Protocol form, plus where to look up live status for stations that have none."""
+    cached = station.to_protocol()
+    if station.status_lookup_ids:
+        cached["_lookup"] = {"feed": feed.NAME, "ids": list(station.status_lookup_ids)}
+    return cached
 
 
 def _write_atomic(path, data):

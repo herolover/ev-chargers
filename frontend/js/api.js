@@ -10,10 +10,19 @@ const PROTOCOL_VERSION = 2;
  * @property {number} lat
  * @property {number} lon
  * @property {string} operator
- * @property {number} freeSockets
+ * @property {number|null} freeSockets   null: no live status in the data (see statusOnRequest)
  * @property {number} totalSockets
  * @property {boolean} fast
  * @property {Date|null} statusUpdatedAt  last status change, if the source reports it
+ * @property {boolean} statusOnRequest    live status can be looked up with fetchLiveStatus()
+ *
+ * @typedef {Object} LiveStatus  a lookup's progress; checks stop at the first free charging point
+ * @property {'queued'|'checking'|'done'|'failed'|'busy'} state   busy: server has too many lookups waiting
+ * @property {number} ahead      queued: lookups before this one
+ * @property {number} checked    charging points checked so far
+ * @property {number} total      charging points at the station
+ * @property {number} free       free among those checked
+ * @property {Date|null} statusUpdatedAt
  *
  * @typedef {Object} Cluster  many stations summed up, when an area holds too many to send
  * @property {number} lat
@@ -78,6 +87,22 @@ function toStation(s) {
     freeSockets: s.freeSockets,
     totalSockets: s.totalSockets,
     fast: s.fast,
+    statusUpdatedAt: s.statusUpdatedAt ? new Date(s.statusUpdatedAt) : null,
+    statusOnRequest: Boolean(s.statusOnRequest),
+  };
+}
+
+/** Starts (or follows) a live status lookup; call again to see progress. @returns {Promise<LiveStatus>} */
+export async function fetchLiveStatus(stationId) {
+  const res = await fetch(`${STATIONS_URL}/${encodeURIComponent(stationId)}/status`, { cache: 'no-store' });
+  if (!res.ok) return { state: 'failed', ahead: 0, checked: 0, total: 0, free: 0, statusUpdatedAt: null };
+  const s = await res.json();
+  return {
+    state: s.state,
+    ahead: s.ahead ?? 0,
+    checked: s.checked ?? 0,
+    total: s.total ?? 0,
+    free: s.free ?? 0,
     statusUpdatedAt: s.statusUpdatedAt ? new Date(s.statusUpdatedAt) : null,
   };
 }

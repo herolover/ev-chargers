@@ -1,6 +1,7 @@
-# EV Chargers NL + LU
+# EV Chargers NL + BE + LU
 
-Map of every public EV charger in the Netherlands and Luxembourg, showing how many sockets are free right now.
+Map of every public EV charger in the Netherlands, Belgium and Luxembourg, showing how many sockets are free
+right now. (Belgium: live status on request, see *Belgium* below.)
 
 ## Run locally
 
@@ -14,7 +15,9 @@ No dependencies besides Python 3 and a browser. With `--lan`, the server prints 
 Phones only allow geolocation over HTTPS.
 
 Settings: `--refresh` / `REFRESH_SECONDS` (how often the feeds are downloaded, default 600),
-`--port` / `PORT`, `--host` / `HOST`. Sign-in settings are under *Accounts and places* below.
+`--port` / `PORT`, `--host` / `HOST`, `ECO_MOVEMENT_BE_TOKEN` (Belgium; without it Belgium is left out).
+Sign-in settings are under *Accounts and places* below. Secrets go in a `.env` file (git-ignored); locally:
+`set -a; . ./.env; set +a; python3 backend/server.py`.
 
 ## Project layout
 
@@ -27,9 +30,11 @@ backend/                  Python, standard library only
       ndw.py              NL  NDW (national access point)  GeoJSON
       chargy.py           LU  Chargy network               KML
       eco_movement.py     LU  Eco-Movement (national AP)  DATEX II
+      eco_movement_be.py  BE  Eco-Movement (national AP)  DATEX II JSON, needs a token, status on request
     model.py              the normalised Station
     aggregator.py         refreshes the feeds and combines them into an in-memory snapshot
     viewport.py           the /api/stations protocol: stations, or clusters, in a map area
+    live_status.py        live status on request, for feeds without bulk status (Belgium)
   accounts/               users, sign-in, saved places
     db.py                 SQLite schema and connections (data/app.db)
     auth.py               Google sign-in and login sessions
@@ -74,8 +79,22 @@ feeds/ndw.py  feeds/chargy.py  feeds/eco_movement.py ─> Station ─> aggregato
   - `html.js`: HTML escaping
   - `main.js`: wires it together: filters, account, places, distance origin, location, polling every 60 s
 
-The feeds are published as open data with no stated rate limits. One download per feed every 10 minutes
-(144 a day) is far below any reasonable fair use. NDW itself regenerates its file every minute.
+The NL and LU feeds are published as open data with no stated rate limits. One download per feed every
+10 minutes (144 a day) is far below any reasonable fair use. NDW itself regenerates its file every minute.
+
+### Belgium
+
+The Belgian access point (Eco-Movement, token from support@eco-movement.com) serves ~17,000 sites but live
+status only one charging point at a time, at most one request per 10 s per IP: a full pass over Belgium's
+~70,000 points would take over a week. So:
+
+- Locations are downloaded once a day (~18 pages, ~3 minutes) and Belgian stations show grey `?/N` pins.
+- Opening one asks the server for its live status (`/api/stations/<id>/status`). One background worker checks
+  its charging points one at a time and stops at the first free one ("Free now"), or after 6 (~1 minute).
+  Results are shared for 3 minutes. At most 10 lookups wait at once; each IP may start 5, then 1 a minute.
+- Every request to the API, locations and statuses alike, goes through one pacer (one request per 11 s,
+  longer after a `429`), so we stay inside Eco-Movement's limits whatever visitors do.
+- "Free only" hides Belgian stations, since their status isn't known until opened.
 
 ## Release and deploy
 
@@ -141,7 +160,8 @@ reaches your connection, e.g. by putting the site behind Cloudflare's proxy.
 ## Reading the map
 
 - Pins show `free/total` sockets. Green means at least one is free, red means none are. ⚡ marks DC fast charging.
-- Clusters (zoomed out) show the number of free sockets inside them; tap one to zoom in. Red means none, amber means under 25 %, green means more.
+- Clusters (zoomed out) show the number of free sockets inside them; tap one to zoom in. Grey pins and clusters
+  have no live status (Belgium): open a station to look it up. Red means none, amber means under 25 %, green means more.
 - The bottom bar switches where distances are measured from: **Me** (live location) or a saved place
   ("350 m from Work"). When signed in: **+** then a tap on the map adds a place. Drag a place's marker to move
   it, or tap it to remove it. The round initial is your account (tap to sign out).

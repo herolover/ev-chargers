@@ -2,20 +2,26 @@
 /* global L */
 import { escapeHtml } from './html.js';
 
-const COVERED_AREA = [[49.4, 3.3], [53.6, 7.3]]; // Netherlands + Luxembourg
+const COVERED_AREA = [[49.4, 2.5], [53.6, 7.3]]; // Netherlands, Belgium, Luxembourg
 const USER_ZOOM = 15;
 const AREA_MARGIN = 0.5; // load half a screen extra on every side, so small pans need no request
 const CLUSTER_ZOOM_STEP = 2;
 // Keep popups clear of the floating toolbar (top) and places bar + zoom buttons (bottom).
 const POPUP_OPTIONS = { autoPanPaddingTopLeft: [16, 110], autoPanPaddingBottomRight: [70, 80] };
 
-// popupContent(station) -> html; onAreaChange() is called when the map moves outside the loaded data.
-export function createMap(element, popupContent, onAreaChange) {
+/**
+ * @param {HTMLElement} element
+ * @param {Object} handlers
+ * @param {(station) => string} handlers.popupContent  html for a station's popup
+ * @param {() => void} handlers.onAreaChange           the map moved outside the loaded data
+ * @param {(station|null) => void} handlers.onStationOpen  a station's popup opened (null: closed)
+ */
+export function createMap(element, { popupContent, onAreaChange, onStationOpen }) {
   const map = L.map(element, { zoomControl: false }).fitBounds(COVERED_AREA);
   L.control.zoom({ position: 'bottomright' }).addTo(map);
   L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
     maxZoom: 19,
-    attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> · Data: <a href="https://opendata.ndw.nu/">NDW</a>, <a href="https://data.public.lu/">data.public.lu</a>',
+    attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> · Data: <a href="https://opendata.ndw.nu/">NDW</a>, <a href="https://data.public.lu/">data.public.lu</a>, <a href="https://www.eco-movement.com/">Eco-Movement</a>',
   }).addTo(map);
 
   const clusters = L.markerClusterGroup({
@@ -29,6 +35,7 @@ export function createMap(element, popupContent, onAreaChange) {
   const markers = new Map(); // station id -> marker
   const summaries = L.layerGroup().addTo(map); // server clusters
   let loaded = null; // {bounds, zoom, clustered} of the data on screen
+  let openMarker = null; // station marker whose popup is open
   const placesLayer = L.layerGroup().addTo(map);
   let userMarker = null;
 
@@ -56,7 +63,7 @@ export function createMap(element, popupContent, onAreaChange) {
     renderStations(stations ?? []);
     summaries.clearLayers();
     for (const cluster of clusters ?? []) {
-      L.marker([cluster.lat, cluster.lon], { icon: clusterIcon(cluster.freeSockets, cluster.totalSockets) })
+      L.marker([cluster.lat, cluster.lon], { icon: clusterIcon(cluster.freeSockets, cluster.totalSockets, cluster.stations) })
         .on('click', () => map.setView([cluster.lat, cluster.lon], map.getZoom() + CLUSTER_ZOOM_STEP))
         .addTo(summaries);
     }
@@ -88,16 +95,31 @@ export function createMap(element, popupContent, onAreaChange) {
     const marker = L.marker([station.lat, station.lon], { icon: stationIcon(station) });
     marker.station = station;
     marker.bindPopup((layer) => popupContent(layer.station), POPUP_OPTIONS);
+    marker.on('popupopen', () => {
+      openMarker = marker;
+      onStationOpen(marker.station);
+    });
+    marker.on('popupclose', () => {
+      if (openMarker !== marker) return;
+      openMarker = null;
+      onStationOpen(null);
+    });
     markers.set(station.id, marker);
     return marker;
   }
 
   function updateMarker(marker, station) {
     const previous = marker.station;
-    const changed = previous.freeSockets !== station.freeSockets || previous.totalSockets !== station.totalSockets;
+    const changed = previous.freeSockets !== station.freeSockets || previous.totalSockets !== station.totalSockets
+      || previous.fast !== station.fast;
     marker.station = station;
     if (changed) marker.setIcon(stationIcon(station));
     if (marker.isPopupOpen()) marker.getPopup().update();
+  }
+
+  /** Re-renders the open station popup (e.g. when its live status arrives). */
+  function updateOpenPopup() {
+    openMarker?.getPopup().update();
   }
 
   function showUser({ lat, lon }) {
@@ -139,12 +161,15 @@ export function createMap(element, popupContent, onAreaChange) {
     map.setView([lat, lon], Math.max(map.getZoom(), USER_ZOOM));
   }
 
-  return { area, render, showUser, showPlaces, pickPoint, centerOn };
+  return { area, render, updateOpenPopup, showUser, showPlaces, pickPoint, centerOn };
 }
 
 function stationIcon(station) {
-  const state = station.freeSockets > 0 ? 'free' : 'busy';
   const fast = station.fast ? ' pin-fast' : '';
+  if (station.freeSockets === null) {
+    return divIcon(`<div class="pin pin-unknown${fast}" title="Tap for live status">?/${station.totalSockets}</div>`);
+  }
+  const state = station.freeSockets > 0 ? 'free' : 'busy';
   return divIcon(`<div class="pin pin-${state}${fast}">${station.freeSockets}/${station.totalSockets}</div>`);
 }
 
@@ -152,15 +177,21 @@ function stationIcon(station) {
 function markerClusterIcon(cluster) {
   let free = 0;
   let total = 0;
-  for (const marker of cluster.getAllChildMarkers()) {
-    free += marker.station.freeSockets;
-    total += marker.station.totalSockets;
+  const markers = cluster.getAllChildMarkers();
+  for (const { station } of markers) {
+    if (station.freeSockets === null) continue;
+    free += station.freeSockets;
+    total += station.totalSockets;
   }
-  return clusterIcon(free, total);
+  return clusterIcon(free, total, markers.length);
 }
 
-// Cluster label = free sockets inside it; colour = how scarce they are.
-function clusterIcon(free, total) {
+// Label = free sockets inside; colour = how scarce they are. Grey (labelled with the number of
+// stations) when none of them has a live status. free/total cover only stations with a live status.
+function clusterIcon(free, total, stations) {
+  if (total === 0) {
+    return divIcon(`<div class="cluster cluster-unknown" title="${stations} stations, no live status">${stations}</div>`);
+  }
   const state = free === 0 ? 'busy' : free / total < 0.25 ? 'few' : 'free';
   return divIcon(`<div class="cluster cluster-${state}" title="${free} of ${total} sockets free">${free}</div>`);
 }

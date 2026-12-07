@@ -8,10 +8,11 @@ Station in protocol form (see viewport.py for the /api/stations document):
     "id": "NL-TCB-2FC5D8E2-...",                 # unique across all feeds
     "lat": 52.36043, "lon": 4.647108,            # WGS84
     "operator": "TotalEnergies",
-    "freeSockets": 1,                            # sockets available right now
+    "freeSockets": 1,                            # sockets available right now, or null if the feed has no live status
     "totalSockets": 2,                           # all sockets, incl. occupied or out of order
     "fast": false,                               # has DC / >= 50 kW charging
-    "statusUpdatedAt": "2026-12-04T21:03:57Z"    # last status change, or null if unknown
+    "statusUpdatedAt": "2026-12-04T21:03:57Z",   # last status change, or null if unknown
+    "statusOnRequest": false                     # live status can be asked for: /api/stations/<id>/status
   }
 """
 from dataclasses import dataclass
@@ -26,15 +27,17 @@ class Station:
     lat: float
     lon: float
     operator: str
-    free_sockets: int
+    free_sockets: int | None  # None: the feed has no live status
     total_sockets: int
     fast: bool
     status_updated_at: datetime | None = None
+    # Charging point ids the feed's lookup_status() can check one by one (feeds without bulk status).
+    status_lookup_ids: tuple = ()
 
     def __post_init__(self):
         self.lat, self.lon = round(float(self.lat), 6), round(float(self.lon), 6)
         self.operator = (self.operator or "").strip() or UNKNOWN_OPERATOR
-        if not 0 <= self.free_sockets <= self.total_sockets:
+        if self.free_sockets is not None and not 0 <= self.free_sockets <= self.total_sockets:
             raise ValueError(f"{self.id}: free sockets {self.free_sockets} not within 0..{self.total_sockets}")
 
     def to_protocol(self):
@@ -47,6 +50,7 @@ class Station:
             "totalSockets": self.total_sockets,
             "fast": self.fast,
             "statusUpdatedAt": format_timestamp(self.status_updated_at),
+            "statusOnRequest": bool(self.status_lookup_ids),
         }
 
 

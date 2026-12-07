@@ -2,6 +2,7 @@
 
 Routes:
   GET    /api/stations          chargers in a map area (public; see stations/viewport.py)
+  GET    /api/stations/<id>/status   live status for stations without one (public; see stations/live_status.py)
   GET    /api/me                {"authEnabled": bool, "user": {email, name} | null}
   GET    /api/places            the user's places              (signed in)
   POST   /api/places            add  {name, lat, lon}          (signed in)
@@ -38,7 +39,7 @@ from functools import partial
 from http.cookies import SimpleCookie
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import parse_qs
+from urllib.parse import parse_qs, unquote
 
 from accounts.auth import SESSION_SECONDS, AuthError, GoogleAuth
 from accounts.db import Database
@@ -46,6 +47,7 @@ from accounts.places import InvalidPlace, PlacesRepo
 from ratelimit import RateLimiter
 from stations import feeds
 from stations.aggregator import Aggregator
+from stations.live_status import StatusChecker
 from stations.viewport import InvalidView, parse_query
 
 ROOT = Path(__file__).resolve().parent.parent  # project root (runtime folders live here)
@@ -56,6 +58,7 @@ SESSION_COOKIE = "session"
 LOGIN_COOKIE = "login"  # holds the sign-in state for the few minutes a Google sign-in takes
 MAX_JSON_BYTES = 4096
 PLACE_PATH = re.compile(r"^/api/places/(\d+)$")
+STATUS_PATH = re.compile(r"^/api/stations/([^/]+)/status$")
 BOOT_ID = secrets.token_hex(4)  # in ETags: a restart (maybe a new version) never reuses cached answers
 
 # ---- Abuse protection (everything is per client IP) ----
@@ -63,6 +66,7 @@ MAX_CONCURRENT_REQUESTS = 64  # more than this at once: extra connections are cl
 REQUEST_TIMEOUT_SECONDS = 30  # a connection that stalls this long is dropped (slow-loris)
 REQUESTS = RateLimiter(burst=120, per_second=2)  # any request; a page load is ~10, a map pan 1
 LOGINS = RateLimiter(burst=10, per_second=1 / 60)  # sign-in steps: each callback calls Google
+LOOKUPS = RateLimiter(burst=5, per_second=1 / 60)  # new live-status lookups (each costs ~1 min of a slow API)
 
 SECURITY_HEADERS = {
     "Content-Security-Policy": "; ".join([
@@ -85,6 +89,7 @@ SECURITY_HEADERS = {
 class Handler(SimpleHTTPRequestHandler):
     # Set in main()
     stations = None  # Aggregator
+    status_checker = None  # StatusChecker
     auth = None  # GoogleAuth, or None when sign-in isn't configured
     places = None  # PlacesRepo
     secure_cookies = False
@@ -108,6 +113,8 @@ class Handler(SimpleHTTPRequestHandler):
         path, _, query = self.path.partition("?")
         if path == "/api/stations":
             self.send_stations(query)
+        elif STATUS_PATH.match(path):
+            self.send_live_status(unquote(STATUS_PATH.match(path)[1]))
         elif path == "/api/me":
             user = self.current_user()
             self.send_json(200, {"authEnabled": self.auth is not None, "user": user and _public(user)})
@@ -120,6 +127,7 @@ class Handler(SimpleHTTPRequestHandler):
         elif path == "/auth/callback":
             self.login_callback(query)
         else:
+            self.serving_static_file = True
             super().do_GET()
 
     def do_POST(self):
@@ -183,6 +191,14 @@ class Handler(SimpleHTTPRequestHandler):
         self.send_header("ETag", etag)
         self.end_headers()
         self.wfile.write(body)
+
+    def send_live_status(self, station_id):
+        snapshot = self.stations.snapshot
+        lookup = snapshot and snapshot.lookups.get(station_id)
+        if not lookup:
+            return self.send_json(404, {"error": "No live status for this station"})
+        client = self.client_ip()
+        self.send_json(200, self.status_checker.status(station_id, lookup, may_queue=lambda: LOOKUPS.allow(client)))
 
     # ---- Sign-in ------------------------------------------------------------------
 
@@ -249,6 +265,9 @@ class Handler(SimpleHTTPRequestHandler):
     def end_headers(self):
         for name, value in SECURITY_HEADERS.items():
             self.send_header(name, value)
+        if getattr(self, "serving_static_file", False):
+            # Revalidate every time (a cheap 304): after a deploy no browser keeps running old scripts.
+            self.send_header("Cache-Control", "no-cache")
         super().end_headers()
 
     def list_directory(self, path):
@@ -359,6 +378,8 @@ def main():
 
     Handler.stations = Aggregator(feeds.ALL, CACHE_DIR, args.refresh)
     Handler.stations.start()
+    Handler.status_checker = StatusChecker(feeds.BY_NAME)
+    Handler.status_checker.start()
 
     db = Database(DATA_DIR / "app.db")
     Handler.places = PlacesRepo(db)

@@ -1,5 +1,5 @@
 // Wires data, map, filters, account, places and location together.
-import { DataNotReadyError, fetchArea } from './api.js';
+import { DataNotReadyError, fetchArea, fetchLiveStatus } from './api.js';
 import { createMap } from './map.js';
 import { renderPopup } from './popup.js';
 import { getPosition, watchPosition } from './geo.js';
@@ -9,6 +9,7 @@ import { ME, createPlacesBar, placePopup } from './placesBar.js';
 
 const REFRESH_MS = 60_000;
 const NOT_READY_RETRY_MS = 10_000;
+const LIVE_STATUS_POLL_MS = 3_000;
 
 const state = {
   generatedAt: null, // when the server last refreshed the data on screen
@@ -20,7 +21,12 @@ const state = {
 };
 
 const statusEl = document.getElementById('status');
-const map = createMap(document.getElementById('map'), (station) => renderPopup(station, currentOrigin()), loadArea);
+const liveStatus = new Map(); // station id -> LiveStatus, for stations whose status is looked up on request
+const map = createMap(document.getElementById('map'), {
+  popupContent: (station) => renderPopup(station, currentOrigin(), liveStatus.get(station.id)),
+  onAreaChange: loadArea,
+  onStationOpen: followLiveStatus,
+});
 const renderPlacesBar = createPlacesBar(document.getElementById('places'), {
   onSelect: selectOrigin,
   onAdd: togglePickMode,
@@ -61,6 +67,29 @@ function showUpdated() {
 function showStatus(text, isError = false) {
   statusEl.textContent = text;
   statusEl.classList.toggle('error', isError);
+}
+
+// ---- Live status on request (stations whose feed has no bulk status) -------
+
+let following = 0; // bumped whenever a popup opens or closes: stops the previous polling loop
+
+// Asks the server for the station's live status and keeps polling until the lookup ends or the popup closes.
+async function followLiveStatus(station) {
+  const ticket = ++following;
+  if (!station?.statusOnRequest) return;
+  while (ticket === following) {
+    let status;
+    try {
+      status = await fetchLiveStatus(station.id);
+    } catch {
+      status = { state: 'failed', ahead: 0, checked: 0, total: 0, free: 0, statusUpdatedAt: null };
+    }
+    if (ticket !== following) return;
+    liveStatus.set(station.id, status);
+    map.updateOpenPopup();
+    if (status.state !== 'queued' && status.state !== 'checking') return;
+    await new Promise((resolve) => setTimeout(resolve, LIVE_STATUS_POLL_MS));
+  }
 }
 
 function setupFilters() {

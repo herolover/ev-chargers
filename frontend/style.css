@@ -2,6 +2,7 @@
   --free: #16a34a;
   --few: #d97706;
   --busy: #dc2626;
+  --unknown: #8a929b;
   --fast: #1d4ed8;
   --text: #111827;
   --muted: #6b7280;
@@ -138,3 +139,6 @@ body { background: #e5e7eb; }
 }
 .popup-actions .button-primary { color: #fff; background: var(--fast); }
 .button-danger { color: var(--busy); }
+
+/* No live status in the data (e.g. Belgium): grey until looked up */
+.pin-unknown, .cluster-unknown, .badge-unknown { background: var(--unknown); }

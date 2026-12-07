@@ -10,7 +10,7 @@ Protocol (version 2), GET /api/stations?bbox=<west>,<south>,<east>,<north>&zoom=
   -- or --
   "clusters": [                                        # otherwise: an approximation, one per grid cell
     {"lat": 52.1, "lon": 4.9, "stations": 120, "freeSockets": 80, "totalSockets": 260}
-  ]
+  ]                                                    # sockets: only stations with a live status
 }
 """
 import math
@@ -32,9 +32,12 @@ class InvalidView(ValueError):
 class Snapshot:
     """All stations at one moment, indexed by longitude for fast area lookups. Read-only once built."""
 
-    def __init__(self, protocol_stations, generated_at):
+    def __init__(self, cached_stations, generated_at):
+        """cached_stations: Station.to_protocol() dicts, plus "_lookup" where live status is fetched on request."""
         self.generated_at = format_timestamp(generated_at)
-        self.stations = sorted(protocol_stations, key=lambda s: s["lon"])
+        # station id -> {"feed": name, "ids": [...]}: server-side only, never sent to browsers
+        self.lookups = {s["id"]: s.pop("_lookup") for s in cached_stations if "_lookup" in s}
+        self.stations = sorted(cached_stations, key=lambda s: s["lon"])
         self._lons = [s["lon"] for s in self.stations]
 
     def view(self, query):
@@ -43,7 +46,7 @@ class Snapshot:
         matches = [
             s for s in self.stations[bisect_left(self._lons, west):bisect_right(self._lons, east)]
             if south <= s["lat"] <= north
-            and (not query["free"] or s["freeSockets"] > 0)
+            and (not query["free"] or (s["freeSockets"] or 0) > 0)
             and (not query["fast"] or s["fast"])
         ]
         document = {"version": PROTOCOL_VERSION, "generatedAt": self.generated_at}
@@ -87,8 +90,9 @@ def _clusters(stations, bbox, zoom):
         cell[0] += 1
         cell[1] += s["lat"]
         cell[2] += s["lon"]
-        cell[3] += s["freeSockets"]
-        cell[4] += s["totalSockets"]
+        if s["freeSockets"] is not None:
+            cell[3] += s["freeSockets"]
+            cell[4] += s["totalSockets"]
     return [
         {"lat": round(lat / n, 5), "lon": round(lon / n, 5), "stations": n, "freeSockets": free, "totalSockets": total}
         for n, lat, lon, free, total in cells.values()
