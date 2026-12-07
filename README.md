@@ -29,7 +29,7 @@ backend/                  Python, standard library only
     feeds/                one adapter per external charging-data feed
       ndw.py              NL  NDW (national access point)  OCPI JSON, streamed (180 MB uncompressed)
       chargy.py           LU  Chargy network               KML
-      eco_movement.py     LU  Eco-Movement (national AP)  DATEX II
+      eco_movement_lu.py  LU  Eco-Movement (national AP)  DATEX II XML, public token, bulk status
       eco_movement_be.py  BE  Eco-Movement (national AP)  DATEX II JSON, needs a token, status on request
     model.py              the normalised Station
     aggregator.py         refreshes the feeds and combines them into an in-memory snapshot
@@ -49,7 +49,7 @@ deploy/                   homelab compose file and Caddy snippet
 ## How it works
 
 ```
-feeds/ndw.py  feeds/chargy.py  feeds/eco_movement.py ─> Station ─> aggregator ─> /api/stations ─> js/api.js
+feeds/ndw.py  feeds/chargy.py  feeds/eco_movement_lu.py  feeds/eco_movement_be.py ─> Station ─> aggregator ─> /api/stations ─> js/api.js
 ```
 
 - **`stations/model.py`**: the single normalised format. It defines `Station` with its rules

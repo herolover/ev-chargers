@@ -9,7 +9,7 @@ An adapter is a module with:
 
 To add a feed: write a module here and add it to ALL.
 """
-from . import chargy, eco_movement, eco_movement_be, ndw
+from . import chargy, eco_movement_be, eco_movement_lu, ndw
 
-ALL = [ndw, chargy, eco_movement] + ([eco_movement_be] if eco_movement_be.TOKEN else [])
+ALL = [ndw, chargy, eco_movement_lu] + ([eco_movement_be] if eco_movement_be.TOKEN else [])
 BY_NAME = {feed.NAME: feed for feed in ALL}

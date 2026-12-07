@@ -8,7 +8,7 @@ from ..model import Point, Station, parse_timestamp, point_status
 
 from .common import download, local_name
 
-NAME = "eco-movement"
+NAME = "eco-movement-lu"
 # Public token published by Eco-Movement on data.public.lu.
 _TOKEN = "S76EiFxqRLlZLCGBxHgyqUbaeKc5Pewb4HnRF1EeBV"
 LOCATIONS_URL = f"https://api.eco-movement.com/api/nap/datexii/locations?token={_TOKEN}"
