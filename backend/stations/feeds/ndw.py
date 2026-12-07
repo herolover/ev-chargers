@@ -1,36 +1,45 @@
-"""Netherlands: NDW, the Dutch national access point (AFIR). Every public charger, all operators."""
+"""Netherlands: NDW, the Dutch national access point (AFIR). Every public charger, all operators.
+
+NDW's OCPI file: every location with each charging point (EVSE) and its own status and last update,
+regenerated every minute. It's 180 MB of JSON, so it's read one location at a time.
+"""
 import gzip
-import json
+import io
 
-from ..model import Station, parse_timestamp
+from ..model import FREE, Point, Station, parse_timestamp, point_status
 
-from .common import download
+from .common import FAST_KW, download, iter_json_array
 
 NAME = "ndw"
-URL = "https://opendata.ndw.nu/charging_point_locations.geojson.gz"
+URL = "https://opendata.ndw.nu/charging_point_locations_ocpi.json.gz"
+GONE = {"REMOVED", "PLANNED"}  # listed, but not usable charging points
 
 
 def fetch():
-    return parse(gzip.decompress(download(URL)))
+    with gzip.open(io.BytesIO(download(URL)), "rt", encoding="utf-8") as text:
+        return [station for location in iter_json_array(text) if (station := parse_location(location))]
 
 
-def parse(raw):
-    stations = []
-    for feature in json.loads(raw)["features"]:
-        p = feature["properties"]
-        sockets = p["availabilities"]
-        total = sum(s["total"] for s in sockets)
-        if total == 0:
-            continue
-        lon, lat = feature["geometry"]["coordinates"][:2]
-        stations.append(Station(
-            id=feature["id"],
-            lat=lat,
-            lon=lon,
-            operator=p.get("operator_name"),
-            free_sockets=sum(s["available"] for s in sockets),
-            total_sockets=total,
-            fast=any(s["power_type"] == "DC" for s in sockets),
-            status_updated_at=parse_timestamp(p.get("last_updated")),
-        ))
-    return stations
+def parse_location(location):
+    """One OCPI Location -> Station, or None when it has no usable charging points."""
+    evses = [evse for evse in location.get("evses") or [] if evse.get("status") not in GONE]
+    coordinates = location.get("coordinates") or {}
+    if not evses or not coordinates.get("latitude"):
+        return None
+    points = tuple(Point(point_status(evse.get("status")), parse_timestamp(evse.get("last_updated"))) for evse in evses)
+    updated = [point.since for point in points if point.since]
+    return Station(
+        id=f"NL-{location.get('party_id')}-{location['id']}",
+        lat=coordinates["latitude"],
+        lon=coordinates["longitude"],
+        operator=(location.get("operator") or {}).get("name"),
+        free_sockets=sum(point.status == FREE for point in points),
+        total_sockets=len(points),
+        fast=any(_is_fast(connector) for evse in evses for connector in evse.get("connectors") or []),
+        status_updated_at=max(updated, default=None),
+        points=points,
+    )
+
+
+def _is_fast(connector):
+    return (connector.get("power_type") or "").startswith("DC") or (connector.get("max_electric_power") or 0) >= FAST_KW * 1000

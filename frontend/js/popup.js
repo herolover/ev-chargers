@@ -69,15 +69,19 @@ function describeFreshness(station, live) {
 }
 
 /**
- * How long sockets have been busy: per point where the feed reports it ("Busy for 25 min · 3 h"),
- * otherwise, with nothing free, the time since the station last changed: every socket has been busy
- * at least that long.
+ * How long sockets have been in use: per point where the feed reports it ("In use for 25 min · 3 h",
+ * shortest first), otherwise, with nothing free, the time since the station last changed: every socket
+ * has been taken at least that long. Out-of-order points are counted separately.
  */
 function describeBusy(station, live) {
   const points = station.statusOnRequest ? live?.points : station.points;
   if (points) {
-    const busy = points.filter((p) => !p.free && p.since).map((p) => p.since).sort((a, b) => b - a);
-    return busy.length ? `Busy for ${busy.map(formatDuration).join(' · ')}` : null;
+    const inUse = points.filter((p) => p.status === 'occupied' && p.since).map((p) => p.since).sort((a, b) => b - a);
+    const broken = points.filter((p) => p.status === 'unavailable').length;
+    return [
+      inUse.length && `In use for ${inUse.map(formatDuration).join(' · ')}`,
+      broken && `${broken} out of order`,
+    ].filter(Boolean).join(' · ') || null;
   }
   if (station.freeSockets === 0 && station.statusUpdatedAt) {
     return `All busy, no change for ${formatDuration(station.statusUpdatedAt)}`;

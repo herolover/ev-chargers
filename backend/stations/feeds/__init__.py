@@ -5,7 +5,7 @@ An adapter is a module with:
   fetch()           downloads the feed and returns list[stations.model.Station]
   REFRESH_SECONDS   optional: refresh less often than the server-wide interval
   lookup_status(id) optional: for feeds without bulk status, one charging point's live status
-                    -> (is_available, last_updated | None); stations list the ids in status_lookup_ids
+                    -> model.Point; stations list the ids in status_lookup_ids
 
 To add a feed: write a module here and add it to ALL.
 """

@@ -27,7 +27,7 @@ backend/                  Python, standard library only
   ratelimit.py            per-client rate limiting
   stations/               charger availability
     feeds/                one adapter per external charging-data feed
-      ndw.py              NL  NDW (national access point)  GeoJSON
+      ndw.py              NL  NDW (national access point)  OCPI JSON, streamed (180 MB uncompressed)
       chargy.py           LU  Chargy network               KML
       eco_movement.py     LU  Eco-Movement (national AP)  DATEX II
       eco_movement_be.py  BE  Eco-Movement (national AP)  DATEX II JSON, needs a token, status on request
@@ -84,6 +84,9 @@ feeds/ndw.py  feeds/chargy.py  feeds/eco_movement.py ─> Station ─> aggregato
 
 The NL and LU feeds are published as open data with no stated rate limits. One download per feed every
 10 minutes (144 a day) is far below any reasonable fair use. NDW itself regenerates its file every minute.
+NDW's OCPI file (16 MB compressed) is used rather than its summary GeoJSON (4.5 MB): it has each charging
+point's own status and last update. It's read one location at a time (`iter_json_array`), so parsing it takes
+~90 MB instead of over 1 GB.
 
 ### Belgium
 
@@ -170,16 +173,16 @@ reaches your connection, e.g. by putting the site behind Cloudflare's proxy.
 - The bottom bar switches where distances are measured from: **Me** (live location) or a saved place
   ("350 m from Work"). When signed in: **+** then a tap on the map adds a place. Drag a place's marker to move
   it, or tap it to remove it. The round initial is your account (tap to sign out).
-- How long sockets have been busy: where the feed reports times per charging point (Belgium after a lookup,
-  Eco-Movement Luxembourg), the popup lists them ("Busy for 25 min · 7 h"). NDW (NL) only reports one time per
-  station, so a fully busy NL station shows "All busy, no change for 3 h": every socket has been taken at
-  least that long. Chargy reports no times.
+- How long sockets have been in use: where the feed reports each charging point's last update (NL, Belgium
+  after a lookup, Eco-Movement Luxembourg), the popup lists the occupied ones, shortest first ("In use for
+  13 min · 5 h"), and counts out-of-order ones separately. The time is the point's last update, which in
+  practice is its last status change. Chargy reports no times.
 - "Updated" in a popup is the last status change the operator reported. A long time can be normal for a street
   charger, but not for a busy fast-charging hub.
 
 ## Known limits
 
-- "Not available" includes out-of-order sockets as well as occupied ones.
+- The pin's free count treats out-of-order sockets as not free; the popup tells them apart from occupied ones.
 - Some operators (e.g. Tesla, Equans) update NDW rarely, so their availability can be hours or days old.
 - Chargy publishes no status timestamps, so its popups show no "updated" time.
 - Prices aren't shown yet. Most operators don't publish tariffs in the NDW feed.

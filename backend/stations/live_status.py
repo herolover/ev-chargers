@@ -11,7 +11,7 @@ A lookup (GET /api/stations/<id>/status, and "live" on stations in /api/stations
   "ahead": 2,                        # queued: lookups before this one
   "checked": 3, "total": 4,          # charging points checked so far / at the station
   "free": 1,                         # free among those checked
-  "points": [{"free": false, "since": "2026-12-07T19:50:02Z"}],   # the checked points; since: last change
+  "points": [{"status": "occupied", "since": "2026-12-07T19:50:02Z"}],   # checked points (model.Point)
   "checkedAt": "2026-12-07T21:40:00Z"                            # done: when the lookup finished
 }
 """
@@ -21,7 +21,7 @@ import traceback
 from collections import deque
 from datetime import datetime, timezone
 
-from .model import format_timestamp
+from .model import FREE, format_timestamp
 
 MAX_CHECKS = 6  # charging points per lookup: ~1 minute at one request per 10 s
 RECHECK_SECONDS = 180  # opening a station looks it up again once its result is this old
@@ -106,14 +106,14 @@ class StatusChecker:
             return "failed"
         for point_id in lookup["ids"][:MAX_CHECKS]:
             try:
-                available, since = feed.lookup_status(point_id)
+                point = feed.lookup_status(point_id)
             except Exception:
                 print(f"Status lookup {point_id} failed:\n{traceback.format_exc()}", flush=True)
                 return "failed" if result["checked"] == 0 else "done"
             with self._lock:
                 result["checked"] += 1
-                result["free"] += int(available)
-                result["points"].append({"free": available, "since": format_timestamp(since)})
-            if available:
+                result["free"] += int(point.status == FREE)
+                result["points"].append(point.to_protocol())
+            if point.status == FREE:
                 break
         return "done"

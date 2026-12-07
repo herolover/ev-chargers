@@ -19,8 +19,8 @@ const PROTOCOL_VERSION = 2;
  * @property {Point[]|null} points        per charging point, when the feed reports them
  *
  * @typedef {Object} Point
- * @property {boolean} free
- * @property {Date|null} since            its last status change
+ * @property {'free'|'occupied'|'unavailable'} status   unavailable: out of order or unknown
+ * @property {Date|null} since            its last update (in practice: its last status change)
  *
  * @typedef {Object} LiveStatus  a lookup's progress; checks stop at the first free charging point
  * @property {'queued'|'checking'|'done'|'failed'|'busy'} state   busy: server has too many lookups waiting
@@ -101,7 +101,7 @@ function toStation(s) {
   };
 }
 
-const toPoint = (p) => ({ free: p.free, since: p.since ? new Date(p.since) : null });
+const toPoint = (p) => ({ status: p.status, since: p.since ? new Date(p.since) : null });
 const toDate = (text) => (text ? new Date(text) : null);
 
 /** Starts (or follows) a live status lookup; call again to see progress. @returns {Promise<LiveStatus>} */

@@ -1,5 +1,6 @@
 """Helpers shared by the feed adapters."""
 import gzip
+import json
 import threading
 import time
 import urllib.request
@@ -45,6 +46,38 @@ class Pacer:
     def back_off(self, seconds):
         """The API said slow down (429): send nothing for `seconds`."""
         self._next = max(self._next, time.monotonic() + seconds)
+
+
+def iter_json_array(text_stream, chunk_chars=1 << 20):
+    """Yields the items of a top-level JSON array one at a time, reading the stream in chunks.
+
+    For feeds too big to json.loads() at once (NDW's OCPI file: 180 MB of JSON, >1 GB as Python objects).
+    """
+    decoder = json.JSONDecoder()
+    buffer, position, started = "", 0, False
+    while True:
+        chunk = text_stream.read(chunk_chars)
+        buffer = buffer[position:] + chunk
+        position = 0
+        while True:
+            # Skip what separates items: whitespace, commas, and the opening bracket.
+            while position < len(buffer) and buffer[position] in " \t\r\n,[":
+                started = started or buffer[position] == "["
+                position += 1
+            if position < len(buffer) and buffer[position] == "]" and started:
+                return
+            try:
+                item, end = decoder.raw_decode(buffer, position)
+            except json.JSONDecodeError:
+                if not chunk:
+                    raise
+                break  # the item continues in the next chunk
+            if end == len(buffer) and chunk:
+                break  # a number may go on in the next chunk: decode it again with more text
+            yield item
+            position = end
+        if not chunk:
+            raise ValueError("JSON array not closed")
 
 
 def local_name(tag):

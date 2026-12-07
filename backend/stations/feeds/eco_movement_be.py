@@ -12,7 +12,7 @@ import re
 import urllib.error
 import urllib.parse
 
-from ..model import Station, parse_timestamp
+from ..model import Point, Station, parse_timestamp, point_status
 
 from .common import FAST_KW, Pacer, fetch_url
 
@@ -40,7 +40,7 @@ def fetch():
 
 
 def lookup_status(point_id):
-    """One charging point's live status -> (is_available, last_updated datetime | None)."""
+    """One charging point's live status -> model.Point."""
     body, _ = _get(f"{BASE_URL}/status/{urllib.parse.quote(point_id, safe='*')}")
     document = json.loads(body)
     for publication in document["messageContainer"]["payload"]:
@@ -48,7 +48,7 @@ def lookup_status(point_id):
             for station in site.get("energyInfrastructureStationStatus", []):
                 for point in station.get("refillPointStatus", []):
                     status = point["aegiElectricChargingPointStatus"]
-                    return status["status"]["value"] == "available", parse_timestamp(status.get("lastUpdated"))
+                    return Point(point_status(status["status"]["value"]), parse_timestamp(status.get("lastUpdated")))
     raise ValueError(f"no status for {point_id}")
 
 

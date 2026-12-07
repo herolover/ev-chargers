@@ -4,7 +4,7 @@ DATEX II v3: one file with locations, one with live statuses, joined by site id.
 """
 import xml.etree.ElementTree as ET
 
-from ..model import Point, Station, parse_timestamp
+from ..model import Point, Station, parse_timestamp, point_status
 
 from .common import download, local_name
 
@@ -59,7 +59,7 @@ def _points(station_status):
     """Times are reported per station: they date a point's status only when it's the station's only point."""
     statuses = [e.text for e in _children_named(station_status, "status")]
     since = parse_timestamp(_first_text(station_status, "lastUpdated")) if len(statuses) == 1 else None
-    return [Point(free=status == "available", since=since) for status in statuses]
+    return [Point(point_status(status), since) for status in statuses]
 
 
 def _operator(site):
