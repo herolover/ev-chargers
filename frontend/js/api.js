@@ -17,6 +17,13 @@ const PROTOCOL_VERSION = 2;
  * @property {boolean} statusOnRequest    live status can be looked up with fetchLiveStatus()
  * @property {LiveStatus|null} live       the last lookup, if one finished in the last 15 minutes
  * @property {Point[]|null} points        per charging point, when the feed reports them
+ * @property {Price[]} prices             ad-hoc prices right now incl. VAT, cheapest first (empty: not published)
+ *
+ * @typedef {Object} Price
+ * @property {number|null} perKwh
+ * @property {number|null} perSession     start fee
+ * @property {number|null} perHour        time-based charge from the start
+ * @property {string} currency
  *
  * @typedef {Object} Point
  * @property {'free'|'occupied'|'unavailable'|'unknown'} status   unavailable: out of order; unknown: no status sent
@@ -98,6 +105,7 @@ function toStation(s) {
     statusOnRequest: Boolean(s.statusOnRequest),
     live: s.live ? toLiveStatus(s.live) : null,
     points: s.points ? s.points.map(toPoint) : null,
+    prices: s.prices ?? [],
   };
 }
 

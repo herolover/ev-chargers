@@ -115,6 +115,7 @@ body { background: #e5e7eb; }
 .leaflet-popup-content { margin: 12px 14px; min-width: 240px; }
 .popup-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
 .popup-meta { margin: 2px 0 10px; color: var(--muted); font-size: 13px; }
+.popup-price { margin: 6px 0 2px; font-size: 14px; font-weight: 600; }
 .popup-meta:empty { display: none; }
 .badge { padding: 2px 8px; border-radius: 999px; color: #fff; font-size: 12px; font-weight: 600; white-space: nowrap; }
 .badge-free { background: var(--free); }

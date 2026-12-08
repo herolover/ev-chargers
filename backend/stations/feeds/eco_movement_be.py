@@ -12,7 +12,7 @@ import re
 import urllib.error
 import urllib.parse
 
-from ..model import Point, Station, parse_timestamp, point_status
+from ..model import Point, Price, Station, distinct_prices, parse_timestamp, point_status, with_vat
 
 from .common import FAST_KW, Pacer, fetch_url
 
@@ -73,6 +73,7 @@ def parse(document):
                 total_sockets=len(points),
                 fast=any(_is_fast(point) for point in points),
                 status_lookup_ids=tuple(filter(None, map(_point_id, points))),
+                prices=distinct_prices(map(_ad_hoc_price, points)),
             ))
     return stations
 
@@ -105,6 +106,25 @@ def _coordinates(site):
 def _is_fast(point):
     powers = point.get("availableChargingPower") or [0]
     return point.get("currentType", {}).get("value") == "dc" or max(powers) >= FAST_KW * 1000
+
+
+def _ad_hoc_price(point):
+    """The point's ad-hoc energy rate -> Price incl. VAT (the feed publishes prices without VAT)."""
+    for product in point.get("energyProduct") or []:
+        for rate in (product.get("aegiElectricEnergy") or {}).get("energyRate") or []:
+            if (rate.get("ratePolicy") or {}).get("value") != "adHoc":
+                continue
+            values = {}
+            for price in rate.get("energyPrice") or []:
+                kind = (price.get("priceType") or {}).get("value")
+                amount = price.get("value") if price.get("taxIncluded") else with_vat(price.get("value"), price.get("taxRate"))
+                values.setdefault(kind, amount)  # the first group (priceGroupIndex 0) of each kind
+            per_minute = values.get("pricePerMinute")
+            if any(values.values()):
+                return Price(per_kwh=values.get("pricePerKWh"), per_session=values.get("flatRate"),
+                             per_hour=per_minute * 60 if per_minute else None,
+                             currency=(rate.get("applicableCurrency") or ["EUR"])[0])
+    return None
 
 
 def _point_id(point):

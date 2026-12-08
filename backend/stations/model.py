@@ -13,8 +13,10 @@ Station in protocol form (see viewport.py for the /api/stations document):
     "fast": false,                               # has DC / >= 50 kW charging
     "statusUpdatedAt": "2026-12-04T21:03:57Z",   # last status change, or null if unknown
     "statusOnRequest": false,                    # live status can be asked for: /api/stations/<id>/status
-    "points": [{"status": "occupied", "since": "2026-12-07T19:50:02Z"}]   # optional: per charging point when the
-  }                # feed reports it; status: free | occupied | unavailable | unknown; since: last update or null
+    "points": [{"status": "occupied", "since": "2026-12-07T19:50:02Z"}],  # optional: per charging point when the
+                   # feed reports it; status: free | occupied | unavailable | unknown; since: last update or null
+    "prices": [{"perKwh": 0.77, "perSession": null, "perHour": null, "currency": "EUR"}]   # optional: ad-hoc
+  }                # prices right now, incl. VAT, cheapest per kWh first (one per distinct tariff at the station)
 """
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -47,6 +49,36 @@ class Point:
         return {"status": self.status, "since": format_timestamp(self.since)}
 
 
+@dataclass(frozen=True)
+class Price:
+    """What charging costs right now without a subscription (ad-hoc), incl. VAT."""
+    per_kwh: float | None
+    per_session: float | None = None  # start fee
+    per_hour: float | None = None  # time-based charge from the start of the session
+    currency: str = "EUR"
+
+    def __post_init__(self):
+        rounded = lambda value: round(value, 4) if value else None  # 0 means "no such charge"
+        for name in ("per_kwh", "per_session", "per_hour"):
+            object.__setattr__(self, name, rounded(getattr(self, name)))
+
+    def to_protocol(self):
+        return {"perKwh": self.per_kwh, "perSession": self.per_session, "perHour": self.per_hour, "currency": self.currency}
+
+
+def with_vat(price, rate):
+    """Feeds that state VAT publish prices without it. rate: percent (21) or fraction (0.21)."""
+    if price is None or not rate:
+        return price
+    rate = float(rate)
+    return price * (1 + (rate / 100 if rate > 1 else rate))
+
+
+def distinct_prices(prices):
+    """One per distinct tariff, cheapest per kWh first."""
+    return tuple(sorted(set(filter(None, prices)), key=lambda p: (p.per_kwh is None, p.per_kwh or 0, p.per_session or 0)))
+
+
 @dataclass
 class Station:
     id: str
@@ -60,6 +92,7 @@ class Station:
     # Charging point ids the feed's lookup_status() can check one by one (feeds without bulk status).
     status_lookup_ids: tuple = ()
     points: tuple = ()  # Point per charging point, when the feed reports them
+    prices: tuple = ()  # Price, see distinct_prices()
 
     def __post_init__(self):
         self.lat, self.lon = round(float(self.lat), 6), round(float(self.lon), 6)
@@ -79,6 +112,7 @@ class Station:
             "statusUpdatedAt": format_timestamp(self.status_updated_at),
             "statusOnRequest": bool(self.status_lookup_ids),
             **({"points": [point.to_protocol() for point in self.points]} if self.points else {}),
+            **({"prices": [price.to_protocol() for price in self.prices]} if self.prices else {}),
         }
 
 

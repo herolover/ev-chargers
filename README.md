@@ -27,7 +27,8 @@ backend/                  Python, standard library only
   ratelimit.py            per-client rate limiting
   stations/               charger availability
     feeds/                one adapter per external charging-data feed
-      ndw.py              NL  NDW (national access point)  OCPI JSON, streamed (180 MB uncompressed)
+      ndw.py              NL  NDW (national access point)  OCPI JSON, streamed (180 MB uncompressed) + tariffs
+      ocpi_tariffs.py         OCPI tariffs -> the ad-hoc price right now
       chargy.py           LU  Chargy network               KML
       eco_movement_lu.py  LU  Eco-Movement (national AP)  DATEX II XML, public token, bulk status
       eco_movement_be.py  BE  Eco-Movement (national AP)  DATEX II JSON, needs a token, status on request
@@ -179,6 +180,11 @@ reaches your connection, e.g. by putting the site behind Cloudflare's proxy.
   grey `?/N` pin). The time is the socket's last update, in practice its last status change. Chargy reports no
   times. A spinner in the badge means a live lookup is running; sockets it hasn't reached (or skipped after
   finding a free one) are listed as "Not checked".
+- Prices in a popup are ad-hoc (no subscription), incl. VAT, for a session started now: "€0.42/kWh + €0.35
+  start + €1.20/h". Time-of-day, date and weekday rules are applied at every refresh; fees that only start later
+  in a session (e.g. idle fees after 2 hours) and parking fees are left out. Feeds that state a VAT rate publish
+  prices without VAT, so it's added (NDW: Fastned 0.6364 + 21% = €0.77); prices without a rate are shown as
+  published. One line per distinct tariff at the station (e.g. AC and DC), cheapest first.
 - "Updated" in a popup is the last status change the operator reported. A long time can be normal for a street
   charger, but not for a busy fast-charging hub.
 
@@ -187,4 +193,5 @@ reaches your connection, e.g. by putting the site behind Cloudflare's proxy.
 - The pin's free count treats out-of-order sockets as not free; the popup tells them apart from occupied ones.
 - Some operators (e.g. Tesla, Equans) update NDW rarely, so their availability can be hours or days old.
 - Chargy publishes no status timestamps, so its popups show no "updated" time.
-- Prices aren't shown yet. Most operators don't publish tariffs in the NDW feed.
+- Prices cover what operators publish: NL ~75% of stations (TotalEnergies publishes for ~1% of its connectors,
+  Ubitricity none), BE ~50%, Eco-Movement LU ~85%, Chargy none.

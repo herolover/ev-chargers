@@ -28,6 +28,7 @@ export function renderPopup(station, origin, live) {
       <strong>${escapeHtml(station.operator)}</strong>
       <span class="badge badge-${state}">${loading ? '<span class="spinner" aria-hidden="true"></span>' : ''}${escapeHtml(label)}</span>
     </div>
+    ${station.prices.length ? `<p class="popup-price">${escapeHtml(station.prices.slice(0, 3).map(formatPrice).join(' · '))}</p>` : ''}
     <p class="popup-meta">${escapeHtml(meta.filter(Boolean).join(' · '))}</p>
     ${points?.length ? renderPoints(points) : `<p class="popup-meta">${escapeHtml(describeAllBusy(station) ?? '')}</p>`}
     <div class="popup-actions">
@@ -119,6 +120,16 @@ function describeFreshness(station, live) {
 function describeAllBusy(station) {
   if (station.freeSockets !== 0 || !station.statusUpdatedAt) return null;
   return `All busy, no change for ${formatDuration(station.statusUpdatedAt)}`;
+}
+
+// "€0.42/kWh + €0.35 start + €1.20/h" (incl. VAT, without a subscription)
+function formatPrice({ perKwh, perSession, perHour, currency }) {
+  const money = (value) => (currency === 'EUR' ? `€${value.toFixed(2)}` : `${value.toFixed(2)} ${currency}`);
+  return [
+    perKwh && `${money(perKwh)}/kWh`,
+    perSession && `${money(perSession)} start`,
+    perHour && `${money(perHour)}/h`,
+  ].filter(Boolean).join(' + ');
 }
 
 function formatAge(date) {
