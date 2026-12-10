@@ -23,13 +23,16 @@ const state = {
 
 const statusEl = document.getElementById('status');
 const liveStatus = new Map(); // station id -> LiveStatus of the lookup followed while its popup is open
-const busyTimes = new Map(); // station id -> BusyStats | null | 'loading' | 'error', fetched when asked for
+const busyTimes = new Map(); // station id -> BusyStats | null | 'loading' | 'error', fetched when its popup opens
 let busyDay = weekdayOf(new Date()); // weekday shown in the busy-times hour chart
 const map = createMap(document.getElementById('map'), {
   popupContent: (station) => renderPopup(station, currentOrigin(), liveStatus.get(station.id) ?? station.live,
     { stats: busyTimes.get(station.id), day: busyDay }),
   onAreaChange: loadArea,
-  onStationOpen: followLiveStatus,
+  onStationOpen: (station) => {
+    followLiveStatus(station);
+    if (station && !station.statusOnRequest) loadBusyTimes(station.id);
+  },
 });
 const renderPlacesBar = createPlacesBar(document.getElementById('places'), {
   onSelect: selectOrigin,
@@ -99,7 +102,7 @@ async function followLiveStatus(station) {
   }
 }
 
-// ---- Busy times (fetched only when the button in a popup is tapped) -------
+// ---- Busy times (fetched when a station's popup opens, ~2 KB; never with the map data) -------
 
 // Capture phase, and the click stops here: the popup is redrawn straight away, and Leaflet would take a click on
 // an element that's no longer in the page for a click on the map, and close the popup.
@@ -108,15 +111,14 @@ document.addEventListener('click', (event) => {
   if (!target) return;
   event.preventDefault();
   event.stopPropagation();
-  if (target.dataset.busyDay !== undefined) {
-    busyDay = Number(target.dataset.busyDay);
-    return map.updateOpenPopup();
-  }
-  showBusyTimes(target.dataset.busy);
+  busyDay = Number(target.dataset.busyDay);
+  map.updateOpenPopup();
 }, true);
 
-async function showBusyTimes(stationId) {
+async function loadBusyTimes(stationId) {
   busyDay = weekdayOf(new Date());
+  const known = busyTimes.get(stationId);
+  if (known && known !== 'error') return map.updateOpenPopup(); // loading, or loaded this visit: changes slowly
   busyTimes.set(stationId, 'loading');
   map.updateOpenPopup();
   try {

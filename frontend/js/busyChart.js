@@ -8,13 +8,12 @@ const MIN_SAMPLES = 3; // per bar: fewer is noise, shown as "no data"
 export const weekdayOf = (date) => (date.getDay() + 6) % 7;
 
 /**
- * @param {import('./api.js').BusyStats|null|'loading'|'error'|undefined} stats  undefined: not asked for yet
+ * @param {import('./api.js').BusyStats|null|'loading'|'error'|undefined} stats  undefined: not requested yet
  * @param {number} day  weekday shown in the hour chart (0 = Monday)
  */
 export function renderBusy(stationId, stats, day) {
   const id = escapeHtml(stationId);
-  if (stats === undefined) return `<button class="busy-toggle" type="button" data-busy="${id}">Busy times</button>`;
-  if (stats === 'loading') return '<p class="popup-meta"><span class="spinner spinner-dark"></span> Loading busy times…</p>';
+  if (stats === undefined || stats === 'loading') return '<p class="popup-meta"><span class="spinner spinner-dark"></span> Loading busy times…</p>';
   if (stats === 'error') return '<p class="popup-meta">Couldn\'t load busy times</p>';
   if (stats === null) return '<p class="popup-meta">No busy times for this station yet</p>';
 

@@ -170,10 +170,6 @@ body { background: #e5e7eb; }
 .point-count { color: var(--muted); font-variant-numeric: tabular-nums; }
 
 /* Busy times: hour and weekday bar charts in the station popup */
-.busy-toggle {
-  width: 100%; margin: 0 0 8px; padding: 7px 10px; border: 1px solid #e5e7eb; border-radius: 10px;
-  background: #fff; color: var(--text); font: inherit; font-size: 13px; font-weight: 600; cursor: pointer;
-}
 .busy { margin: 4px 0 8px; }
 .busy-days { display: flex; gap: 3px; margin-bottom: 6px; }
 .busy-day {
