@@ -168,3 +168,24 @@ body { background: #e5e7eb; }
 .point-unchecked::before { border: 1.5px solid var(--unknown); box-sizing: border-box; }
 .point-unavailable, .point-unknown, .point-unchecked { color: var(--muted); }
 .point-count { color: var(--muted); font-variant-numeric: tabular-nums; }
+
+/* Busy times: hour and weekday bar charts in the station popup */
+.busy-toggle {
+  width: 100%; margin: 0 0 8px; padding: 7px 10px; border: 1px solid #e5e7eb; border-radius: 10px;
+  background: #fff; color: var(--text); font: inherit; font-size: 13px; font-weight: 600; cursor: pointer;
+}
+.busy { margin: 4px 0 8px; }
+.busy-days { display: flex; gap: 3px; margin-bottom: 6px; }
+.busy-day {
+  flex: 1; padding: 3px 0; border: 0; border-radius: 6px; background: #f3f4f6; color: var(--muted);
+  font: inherit; font-size: 11px; cursor: pointer;
+}
+.busy-day-active { background: var(--text); color: #fff; }
+.busy-chart { display: flex; align-items: flex-end; gap: 2px; height: 56px; }
+.busy-chart-days { height: 32px; margin-top: 10px; gap: 6px; }
+.busy-bar { flex: 1; height: 100%; display: flex; align-items: flex-end; background: #f9fafb; border-radius: 2px; }
+.busy-bar span { width: 100%; background: #9ca3af; border-radius: 2px; }
+.busy-now span { background: var(--fast); }
+.busy-axis { display: flex; justify-content: space-between; color: var(--muted); font-size: 10px; margin-top: 2px; }
+.busy-axis-days span { flex: 1; text-align: center; }
+.spinner-dark { display: inline-block; vertical-align: -1px; border-color: #e5e7eb; border-top-color: var(--muted); }

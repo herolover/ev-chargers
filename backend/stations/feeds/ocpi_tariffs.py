@@ -8,8 +8,6 @@ We evaluate it for "now" at the start of a session: time and date restrictions a
 apply later in a session (min_duration, min_kwh: e.g. idle fees after 2 hours) are skipped, and parking fees are
 left out. Prices with a stated VAT rate are converted to incl. VAT; without one they're shown as published.
 """
-from datetime import datetime, timedelta, timezone
-
 from ..model import Price, with_vat
 
 from .common import iter_json_array
@@ -64,19 +62,3 @@ def _applies(restrictions, now):
         # end before start: the window crosses midnight (e.g. 23:00-07:00)
         return start <= time < end if start <= end else (time >= start or time < end)
     return (not start or time >= start) and (not end or time < end)
-
-
-def central_european_now(utc_now=None):
-    """Local time in NL/BE/LU (CET, CEST in summer) without needing tz data in the container."""
-    utc_now = utc_now or datetime.now(timezone.utc)
-    year = utc_now.year
-    summer_starts = _last_sunday(year, 3).replace(hour=1, tzinfo=timezone.utc)  # EU: 01:00 UTC
-    summer_ends = _last_sunday(year, 10).replace(hour=1, tzinfo=timezone.utc)
-    offset = 2 if summer_starts <= utc_now < summer_ends else 1
-    return (utc_now + timedelta(hours=offset)).replace(tzinfo=None)
-
-
-def _last_sunday(year, month):
-    first_of_next = datetime(year + (month == 12), month % 12 + 1, 1)
-    last = first_of_next - timedelta(days=1)
-    return last - timedelta(days=(last.weekday() - 6) % 7)

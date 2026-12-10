@@ -19,7 +19,7 @@ Station in protocol form (see viewport.py for the /api/stations document):
   }                # prices right now, incl. VAT, cheapest per kWh first (one per distinct tariff at the station)
 """
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 UNKNOWN_OPERATOR = "Unknown operator"
 
@@ -126,3 +126,19 @@ def parse_timestamp(text):
 
 def format_timestamp(moment):
     return moment.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ") if moment else None
+
+
+def central_european_now(utc_now=None):
+    """Local time in NL/BE/LU (CET, CEST in summer) without needing tz data in the container."""
+    utc_now = utc_now or datetime.now(timezone.utc)
+    year = utc_now.year
+    summer_starts = _last_sunday(year, 3).replace(hour=1, tzinfo=timezone.utc)  # EU: 01:00 UTC
+    summer_ends = _last_sunday(year, 10).replace(hour=1, tzinfo=timezone.utc)
+    offset = 2 if summer_starts <= utc_now < summer_ends else 1
+    return (utc_now + timedelta(hours=offset)).replace(tzinfo=None)
+
+
+def _last_sunday(year, month):
+    first_of_next = datetime(year + (month == 12), month % 12 + 1, 1)
+    last = first_of_next - timedelta(days=1)
+    return last - timedelta(days=(last.weekday() - 6) % 7)

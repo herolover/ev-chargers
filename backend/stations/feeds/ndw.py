@@ -8,7 +8,7 @@ TotalEnergies: ~1% of its connectors).
 import gzip
 import io
 
-from ..model import FREE, UNKNOWN, Point, Station, distinct_prices, parse_timestamp, point_status
+from ..model import FREE, UNKNOWN, Point, Station, central_european_now, distinct_prices, parse_timestamp, point_status
 
 from . import ocpi_tariffs
 from .common import FAST_KW, download, iter_json_array
@@ -22,7 +22,7 @@ GONE = {"REMOVED", "PLANNED"}  # listed, but not usable charging points
 def fetch():
     with _open_gzipped_json(TARIFFS_URL) as text:
         tariffs = ocpi_tariffs.load(text)
-    now = ocpi_tariffs.central_european_now()
+    now = central_european_now()
     with _open_gzipped_json(URL) as text:
         return [station for location in iter_json_array(text) if (station := parse_location(location, tariffs, now))]
 

@@ -12,12 +12,14 @@ import time
 import traceback
 from datetime import datetime, timezone
 
+from .model import central_european_now
 from .viewport import Snapshot
 
 
 class Aggregator:
-    def __init__(self, feeds, cache_dir, interval):
+    def __init__(self, feeds, cache_dir, interval, busy_stats=None):
         self.feeds, self.cache_dir, self.interval = feeds, cache_dir, interval
+        self.busy_stats = busy_stats  # BusyStats: samples every refresh, see busy_stats.py
         self.snapshot = None  # Snapshot; replaced as a whole on refresh, so readers never see a partial one
 
     def start(self):
@@ -42,9 +44,13 @@ class Aggregator:
 
     def _refresh(self):
         self.cache_dir.mkdir(exist_ok=True)
-        refreshed = [feed for feed in self.feeds if self._is_due(feed) and self._refresh_feed(feed)]
-        if refreshed:
+        fresh = [stations for feed in self.feeds if self._is_due(feed) and (stations := self._refresh_feed(feed))]
+        if fresh:
             self._combine(generated_at=datetime.now(timezone.utc))
+        if self.busy_stats and fresh:
+            # Only feeds that just refreshed: a failed download must not count old statuses as new samples.
+            sampled = self.busy_stats.record([s for stations in fresh for s in stations], central_european_now())
+            print(f"Busy stats: {sampled} stations sampled", flush=True)
 
     def _is_due(self, feed):
         """Feeds with their own, longer REFRESH_SECONDS (e.g. daily) skip rounds while their cache is fresh."""
@@ -57,10 +63,11 @@ class Aggregator:
             stations = feed.fetch()
         except Exception:  # a broken feed must not stop the others
             print(f"Feed {feed.NAME} failed:\n{traceback.format_exc()}", flush=True)
-            return False
-        _write_atomic(self._feed_file(feed), json.dumps([_cached(station, feed) for station in stations]).encode())
+            return None
+        cached = [_cached(station, feed) for station in stations]
+        _write_atomic(self._feed_file(feed), json.dumps(cached).encode())
         print(f"Feed {feed.NAME}: {len(stations)} stations", flush=True)
-        return True
+        return cached
 
     def _combine(self, generated_at):
         stations = []

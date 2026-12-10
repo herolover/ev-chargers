@@ -1,6 +1,7 @@
 // Builds the HTML shown when a station is tapped.
 import { distanceKm, formatDistance } from './geo.js';
 import { escapeHtml } from './html.js';
+import { renderBusy } from './busyChart.js';
 
 const POINT_ORDER = { free: 0, occupied: 1, unavailable: 2, unknown: 3, unchecked: 4 };
 const POINT_LABEL = {
@@ -13,8 +14,9 @@ const POINT_LABEL = {
  *   a saved place (with name), the user's location (name null), or null if unknown
  * @param {import('./api.js').LiveStatus|null} live  stations with statusOnRequest: the lookup in progress or
  *   the last one (null before any)
+ * @param {{stats: *, day: number}} busy  busy times (see busyChart.js renderBusy)
  */
-export function renderPopup(station, origin, live) {
+export function renderPopup(station, origin, live, busy) {
   const { lat, lon } = station;
   const [state, label, loading] = station.statusOnRequest ? liveBadge(station, live) : badge(station);
   const meta = [origin && describeDistance(station, origin), describeFreshness(station, live)];
@@ -31,6 +33,7 @@ export function renderPopup(station, origin, live) {
     ${station.prices.length ? `<p class="popup-price">${escapeHtml(station.prices.slice(0, 3).map(formatPrice).join(' · '))}</p>` : ''}
     <p class="popup-meta">${escapeHtml(meta.filter(Boolean).join(' · '))}</p>
     ${points?.length ? renderPoints(points) : `<p class="popup-meta">${escapeHtml(describeAllBusy(station) ?? '')}</p>`}
+    ${station.statusOnRequest ? '' : renderBusy(station.id, busy.stats, busy.day)}
     <div class="popup-actions">
       <a class="button" href="${place}" target="_blank" rel="noopener">Google Maps</a>
       <a class="button button-primary" href="${route}" target="_blank" rel="noopener">Route</a>

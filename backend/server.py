@@ -3,6 +3,7 @@
 Routes:
   GET    /api/stations          chargers in a map area (public; see stations/viewport.py)
   GET    /api/stations/<id>/status   live status for stations without one (public; see stations/live_status.py)
+  GET    /api/stations/<id>/busy     how busy it usually is per weekday and hour (public; see stations/busy_stats.py)
   GET    /api/me                {"authEnabled": bool, "user": {email, name} | null}
   GET    /api/places            the user's places              (signed in)
   POST   /api/places            add  {name, lat, lon}          (signed in)
@@ -48,6 +49,7 @@ from accounts.places import InvalidPlace, PlacesRepo
 from ratelimit import RateLimiter
 from stations import feeds
 from stations.aggregator import Aggregator
+from stations.busy_stats import BusyStats
 from stations.live_status import StatusChecker
 from stations.viewport import InvalidView, parse_query
 
@@ -60,6 +62,7 @@ LOGIN_COOKIE = "login"  # holds the sign-in state for the few minutes a Google s
 MAX_JSON_BYTES = 4096
 PLACE_PATH = re.compile(r"^/api/places/(\d+)$")
 STATUS_PATH = re.compile(r"^/api/stations/([^/]+)/status$")
+BUSY_PATH = re.compile(r"^/api/stations/([^/]+)/busy$")
 VERSIONED_PATH = re.compile(r"^/v/([0-9a-f]+)(/.*)$")
 BOOT_ID = secrets.token_hex(4)  # in ETags: a restart (maybe a new version) never reuses cached answers
 
@@ -92,6 +95,7 @@ class Handler(SimpleHTTPRequestHandler):
     # Set in main()
     stations = None  # Aggregator
     status_checker = None  # StatusChecker
+    busy_stats = None  # BusyStats
     frontend_version = ""  # hash of the frontend files, in their URLs (see send_index)
     auth = None  # GoogleAuth, or None when sign-in isn't configured
     places = None  # PlacesRepo
@@ -118,6 +122,9 @@ class Handler(SimpleHTTPRequestHandler):
             self.send_stations(query)
         elif STATUS_PATH.match(path):
             self.send_live_status(unquote(STATUS_PATH.match(path)[1]))
+        elif BUSY_PATH.match(path):
+            histogram = self.busy_stats.histogram(unquote(BUSY_PATH.match(path)[1]))
+            self.send_json(200, histogram) if histogram else self.send_json(404, {"error": "No data for this station yet"})
         elif path == "/api/me":
             user = self.current_user()
             self.send_json(200, {"authEnabled": self.auth is not None, "user": user and _public(user)})
@@ -420,7 +427,8 @@ def main():
     parser.add_argument("--lan", action="store_true", help="serve HTTPS on your local network")
     args = parser.parse_args()
 
-    Handler.stations = Aggregator(feeds.ALL, CACHE_DIR, args.refresh)
+    Handler.busy_stats = BusyStats(DATA_DIR / "stats.db")
+    Handler.stations = Aggregator(feeds.ALL, CACHE_DIR, args.refresh, busy_stats=Handler.busy_stats)
     Handler.stations.start()
     Handler.status_checker = StatusChecker(feeds.BY_NAME)
     Handler.status_checker.start()

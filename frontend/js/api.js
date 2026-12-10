@@ -118,6 +118,26 @@ export async function fetchLiveStatus(stationId) {
   return toLiveStatus(res.ok ? await res.json() : { state: 'failed' });
 }
 
+/**
+ * @typedef {Object} BusyStats  how busy a station usually is; buckets[weekday * 24 + hour], weekday 0 = Monday
+ * @property {number} samples           weighted samples in total (recent weeks count more)
+ * @property {Date} since               when the server started collecting
+ * @property {{samples: number, inUse: number, full: number}[]} buckets   sums: divide by samples for averages
+ */
+
+/** @returns {Promise<BusyStats|null>} null: no data for this station yet */
+export async function fetchBusyStats(stationId) {
+  const res = await fetch(`${STATIONS_URL}/${encodeURIComponent(stationId)}/busy`, { cache: 'no-store' });
+  if (res.status === 404) return null;
+  if (!res.ok) throw new Error(`Busy times request failed (${res.status})`);
+  const s = await res.json();
+  return {
+    samples: s.samples,
+    since: new Date(s.since),
+    buckets: s.buckets.map(([samples, inUse, full]) => ({ samples, inUse, full })),
+  };
+}
+
 function toLiveStatus(s) {
   return {
     state: s.state,

@@ -36,6 +36,7 @@ backend/                  Python, standard library only
     aggregator.py         refreshes the feeds and combines them into an in-memory snapshot
     viewport.py           the /api/stations protocol: stations, or clusters, in a map area
     live_status.py        live status on request, for feeds without bulk status (Belgium)
+    busy_stats.py         how busy each station usually is, per weekday and hour (data/stats.db)
   accounts/               users, sign-in, saved places
     db.py                 SQLite schema and connections (data/app.db)
     auth.py               Google sign-in and login sessions
@@ -185,6 +186,11 @@ reaches your connection, e.g. by putting the site behind Cloudflare's proxy.
   in a session (e.g. idle fees after 2 hours) and parking fees are left out. Feeds that state a VAT rate publish
   prices without VAT, so it's added (NDW: Fastned 0.6364 + 21% = €0.77); prices without a rate are shown as
   published. One line per distinct tariff at the station (e.g. AC and DC), cheapest first.
+- **Busy times** (button in the popup, fetched only when tapped): share of sockets in use by hour for a chosen
+  weekday (today by default, current hour highlighted) and by weekday. Every refresh samples each NL/LU station
+  into one of 168 weekday-hour buckets in `data/stats.db` (~210 MB, fixed size). Older weeks fade with a 4-week
+  half-life, so it reflects roughly the last 1-3 months. Belgium has none (no bulk status). It needs a few weeks
+  of collecting to be reliable; collection starts when the server does.
 - "Updated" in a popup is the last status change the operator reported. A long time can be normal for a street
   charger, but not for a busy fast-charging hub.
 

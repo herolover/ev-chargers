@@ -1,5 +1,6 @@
 // Wires data, map, filters, account, places and location together.
-import { DataNotReadyError, fetchArea, fetchLiveStatus } from './api.js';
+import { DataNotReadyError, fetchArea, fetchBusyStats, fetchLiveStatus } from './api.js';
+import { weekdayOf } from './busyChart.js';
 import { createMap } from './map.js';
 import { renderPopup } from './popup.js';
 import { getPosition, watchPosition } from './geo.js';
@@ -22,8 +23,11 @@ const state = {
 
 const statusEl = document.getElementById('status');
 const liveStatus = new Map(); // station id -> LiveStatus of the lookup followed while its popup is open
+const busyTimes = new Map(); // station id -> BusyStats | null | 'loading' | 'error', fetched when asked for
+let busyDay = weekdayOf(new Date()); // weekday shown in the busy-times hour chart
 const map = createMap(document.getElementById('map'), {
-  popupContent: (station) => renderPopup(station, currentOrigin(), liveStatus.get(station.id) ?? station.live),
+  popupContent: (station) => renderPopup(station, currentOrigin(), liveStatus.get(station.id) ?? station.live,
+    { stats: busyTimes.get(station.id), day: busyDay }),
   onAreaChange: loadArea,
   onStationOpen: followLiveStatus,
 });
@@ -93,6 +97,34 @@ async function followLiveStatus(station) {
     if (status.state !== 'queued' && status.state !== 'checking') return;
     await new Promise((resolve) => setTimeout(resolve, LIVE_STATUS_POLL_MS));
   }
+}
+
+// ---- Busy times (fetched only when the button in a popup is tapped) -------
+
+// Capture phase, and the click stops here: the popup is redrawn straight away, and Leaflet would take a click on
+// an element that's no longer in the page for a click on the map, and close the popup.
+document.addEventListener('click', (event) => {
+  const target = event.target.closest('[data-busy]');
+  if (!target) return;
+  event.preventDefault();
+  event.stopPropagation();
+  if (target.dataset.busyDay !== undefined) {
+    busyDay = Number(target.dataset.busyDay);
+    return map.updateOpenPopup();
+  }
+  showBusyTimes(target.dataset.busy);
+}, true);
+
+async function showBusyTimes(stationId) {
+  busyDay = weekdayOf(new Date());
+  busyTimes.set(stationId, 'loading');
+  map.updateOpenPopup();
+  try {
+    busyTimes.set(stationId, await fetchBusyStats(stationId));
+  } catch {
+    busyTimes.set(stationId, 'error');
+  }
+  map.updateOpenPopup();
 }
 
 function setupFilters() {
