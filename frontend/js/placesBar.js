@@ -48,14 +48,19 @@ export function createPlacesBar(element, { onSelect, onAdd, onSignIn, onAccount 
 export function placePopup(place, onRemove) {
   const container = document.createElement('div');
   container.className = 'place-popup';
+  const label = document.createElement('div');
   const name = document.createElement('strong');
   name.textContent = place.name;
+  const hint = document.createElement('p');
+  hint.className = 'place-popup-hint';
+  hint.textContent = 'Hold the pin to move it';
+  label.append(name, hint);
   const remove = document.createElement('button');
   remove.type = 'button';
   remove.className = 'button button-danger';
   remove.textContent = 'Remove place';
   remove.addEventListener('click', () => onRemove(place));
-  container.append(name, remove);
+  container.append(label, remove);
   return container;
 }
 

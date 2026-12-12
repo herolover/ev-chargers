@@ -87,7 +87,27 @@ body { background: #e5e7eb; }
   border: 2px solid #fff;
   box-shadow: 0 1px 4px rgb(0 0 0 / 0.35);
 }
-.place-popup { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.place-pin { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; transition: transform 0.15s ease, background 0.15s, box-shadow 0.15s; }
+/* Moving a saved place: grows while held, then blue, lifted and pulsing while it follows the pointer */
+.place-pin-holding { transform: translate(-50%, -50%) scale(1.25); transition: transform 0.5s ease-in; }
+.place-pin-moving {
+  transform: translate(-50%, -70%) scale(1.4);
+  background: var(--fast);
+  box-shadow: 0 8px 16px rgb(0 0 0 / 0.35);
+  animation: place-pulse 1s ease-out infinite;
+  cursor: grabbing;
+}
+@keyframes place-pulse {
+  0% { box-shadow: 0 8px 16px rgb(0 0 0 / 0.35), 0 0 0 0 rgb(29 78 216 / 0.5); }
+  100% { box-shadow: 0 8px 16px rgb(0 0 0 / 0.35), 0 0 0 12px rgb(29 78 216 / 0); }
+}
+.move-toast {
+  position: absolute; left: 50%; top: calc(max(12px, env(safe-area-inset-top)) + 58px); transform: translateX(-50%);
+  z-index: 1000; padding: 6px 12px; border-radius: 999px; background: var(--text); color: #fff; font-size: 13px;
+  opacity: 0; transition: opacity 0.2s; pointer-events: none;
+}
+.move-toast-shown { opacity: 1; }.place-popup { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.place-popup-hint { margin: 4px 0 0; color: var(--muted); font-size: 12px; }
 
 /* Station pins: "free/total", coloured by whether anything is free */
 .pin, .cluster {
@@ -171,17 +191,30 @@ body { background: #e5e7eb; }
 
 /* Busy times: hour and weekday bar charts in the station popup */
 .busy { margin: 4px 0 8px; }
-.busy-days { display: flex; gap: 3px; margin-bottom: 6px; }
-.busy-day {
-  flex: 1; padding: 3px 0; border: 0; border-radius: 6px; background: #f3f4f6; color: var(--muted);
-  font: inherit; font-size: 11px; cursor: pointer;
-}
-.busy-day-active { background: var(--text); color: #fff; }
 .busy-chart { display: flex; align-items: flex-end; gap: 2px; height: 56px; }
-.busy-chart-days { height: 32px; margin-top: 10px; gap: 6px; }
-.busy-bar { flex: 1; height: 100%; display: flex; align-items: flex-end; background: #f9fafb; border-radius: 2px; }
-.busy-bar span { width: 100%; background: #9ca3af; border-radius: 2px; }
-.busy-now span { background: var(--fast); }
+.busy-bar { flex: 1; height: 100%; display: flex; align-items: flex-end; }
+.busy-bar span { width: 100%; }
 .busy-axis { display: flex; justify-content: space-between; color: var(--muted); font-size: 10px; margin-top: 2px; }
-.busy-axis-days span { flex: 1; text-align: center; }
+.busy-title { margin: 0 0 6px; font-size: 12px; font-weight: 600; color: var(--text); }
+/* Weekday row: soft grey columns, the selected day in blue (like its hour chart), a dot under today's name */
+.busy-week { display: flex; gap: 6px; margin: 2px 0 12px; }
+.busy-weekday {
+  flex: 1; display: flex; flex-direction: column; align-items: stretch; gap: 4px;
+  padding: 0; border: 0; background: none; cursor: pointer; font: inherit; -webkit-tap-highlight-color: transparent;
+}
+.busy-weekday .busy-bar { flex: none; height: 34px; background: #f3f4f6; border-radius: 6px; overflow: hidden; }
+.busy-weekday .busy-bar span { background: #d1d5db; border-radius: 6px 6px 0 0; transition: background 0.15s; }
+.busy-weekday:hover .busy-bar span { background: #b6bcc6; }
+.busy-weekday-label { position: relative; padding-bottom: 5px; font-size: 11px; line-height: 14px; color: var(--muted); text-align: center; }
+.busy-weekday-today .busy-weekday-label::after {
+  content: ''; position: absolute; left: 50%; bottom: 0; width: 4px; height: 4px; margin-left: -2px;
+  border-radius: 50%; background: var(--fast);
+}
+.busy-weekday-active .busy-bar span, .busy-weekday-active:hover .busy-bar span { background: var(--fast); }
+.busy-weekday-active .busy-weekday-label { color: var(--text); font-weight: 700; }
+.busy-weekday:focus-visible { outline: 2px solid var(--fast); outline-offset: 2px; border-radius: 6px; }
+/* Hour chart in the selected day's blue, the current hour darker */
+.busy-hours .busy-bar { background: #f3f4f6; border-radius: 3px; overflow: hidden; }
+.busy-hours .busy-bar span { background: #bfdbfe; border-radius: 3px 3px 0 0; }
+.busy-hours .busy-now span { background: var(--fast); }
 .spinner-dark { display: inline-block; vertical-align: -1px; border-color: #e5e7eb; border-top-color: var(--muted); }

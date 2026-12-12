@@ -6,6 +6,8 @@ const COVERED_AREA = [[49.4, 2.5], [53.6, 7.3]]; // Netherlands, Belgium, Luxemb
 const USER_ZOOM = 15;
 const AREA_MARGIN = 0.5; // load half a screen extra on every side, so small pans need no request
 const CLUSTER_ZOOM_STEP = 2;
+const HOLD_MS = 500; // saved places move only after a long press, so scrolling over one can't move it
+const HOLD_TOLERANCE_PX = 8; // more movement while holding = panning the map, not holding
 // Keep popups clear of the floating toolbar (top) and places bar + zoom buttons (bottom).
 const POPUP_OPTIONS = { autoPanPaddingTopLeft: [16, 110], autoPanPaddingBottomRight: [70, 80] };
 
@@ -130,20 +132,19 @@ export function createMap(element, { popupContent, onAreaChange, onStationOpen }
     else userMarker = L.marker([lat, lon], { icon: divIcon('<div class="user-dot"></div>'), interactive: false, zIndexOffset: 1000 }).addTo(map);
   }
 
-  // placePopup(place) returns the popup content; onMove(place, {lat, lon}) is called after a drag.
+  // placePopup(place) returns the popup content; onMove(place, {lat, lon}) is called after a move.
+  // A tap opens the popup and a drag pans the map; holding HOLD_MS makes the pin movable (see holdToMove).
   function showPlaces(places, placePopup, onMove) {
     placesLayer.clearLayers();
     for (const place of places) {
       const icon = divIcon(`<div class="place-pin">${escapeHtml(place.name)}</div>`);
-      L.marker([place.lat, place.lon], { icon, zIndexOffset: 900, draggable: true })
+      const marker = L.marker([place.lat, place.lon], { icon, zIndexOffset: 900 })
         .bindPopup(() => placePopup(place), POPUP_OPTIONS)
-        .on('dragend', (event) => {
-          const { lat, lng } = event.target.getLatLng();
-          onMove(place, { lat, lon: lng });
-        })
         .addTo(placesLayer);
+      marker.getElement().addEventListener('pointerdown', (event) => moves.start(event, marker, (point) => onMove(place, point)));
     }
   }
+  const moves = holdToMove(map);
 
   // Calls onPick({lat, lon}) on the next tap on the map; returns a function that cancels it.
   function pickPoint(onPick) {
@@ -165,6 +166,93 @@ export function createMap(element, { popupContent, onAreaChange, onStationOpen }
   }
 
   return { area, render, updateOpenPopup, showUser, showPlaces, pickPoint, centerOn };
+}
+
+// Long press on a saved place, then drag: the pin grows while held, then turns blue and follows the pointer;
+// releasing calls onMove({lat, lon}). Moving before the hold completes, or a second finger, cancels the hold
+// (the map pans or zooms as usual).
+function holdToMove(map) {
+  const toast = document.createElement('div');
+  toast.className = 'move-toast';
+  map.getContainer().parentElement.append(toast);
+  let toastTimer = null;
+  let hold = null; // {pointerId, x, y, timer, marker, pin, onMove, moving, moved, offset}
+  let suppressClick = false;
+
+  function showToast(text, hideAfterMs) {
+    clearTimeout(toastTimer);
+    toast.textContent = text;
+    toast.classList.add('move-toast-shown');
+    if (hideAfterMs) toastTimer = setTimeout(() => toast.classList.remove('move-toast-shown'), hideAfterMs);
+  }
+
+  function start(event, marker, onMove) {
+    if (hold || (event.pointerType === 'mouse' && event.button !== 0)) return;
+    const pin = marker.getElement().querySelector('.place-pin');
+    hold = { pointerId: event.pointerId, x: event.clientX, y: event.clientY, marker, pin, onMove };
+    pin.classList.add('place-pin-holding');
+    hold.timer = setTimeout(startMoving, HOLD_MS);
+  }
+
+  function startMoving() {
+    hold.moving = true;
+    hold.pin.classList.replace('place-pin-holding', 'place-pin-moving');
+    navigator.vibrate?.(15);
+    map.closePopup();
+    map.dragging.disable(); // the pointer now moves the pin, not the map
+    // Keep the pin where it is relative to the pointer, so it doesn't jump.
+    const pointer = map.mouseEventToContainerPoint({ clientX: hold.x, clientY: hold.y });
+    hold.offset = map.latLngToContainerPoint(hold.marker.getLatLng()).subtract(pointer);
+    showToast('Drag to move · release to save');
+  }
+
+  function end() {
+    if (!hold) return;
+    clearTimeout(hold.timer);
+    hold.pin.classList.remove('place-pin-holding', 'place-pin-moving');
+    if (hold.moving) map.dragging.enable();
+    hold = null;
+  }
+
+  document.addEventListener('pointermove', (event) => {
+    if (!hold || event.pointerId !== hold.pointerId) return;
+    if (!hold.moving) {
+      if (Math.hypot(event.clientX - hold.x, event.clientY - hold.y) > HOLD_TOLERANCE_PX) end(); // panning
+      return;
+    }
+    event.preventDefault();
+    hold.moved = true;
+    hold.marker.setLatLng(map.containerPointToLatLng(map.mouseEventToContainerPoint(event).add(hold.offset)));
+  }, { passive: false });
+
+  document.addEventListener('pointerup', (event) => {
+    if (!hold || event.pointerId !== hold.pointerId) return;
+    if (hold.moving) {
+      // The click that follows would open the place's popup.
+      suppressClick = true;
+      setTimeout(() => { suppressClick = false; }, 400);
+      if (hold.moved) {
+        const { lat, lng } = hold.marker.getLatLng();
+        showToast('Saved', 1200);
+        hold.onMove({ lat, lon: lng });
+      } else {
+        showToast('', 1); // held without moving: nothing changes
+      }
+    }
+    end();
+  });
+  document.addEventListener('pointercancel', end);
+  // A second finger (pinch zoom): not a hold.
+  document.addEventListener('pointerdown', (event) => { if (hold && event.pointerId !== hold.pointerId) end(); });
+  map.on('zoomstart', () => { if (hold && !hold.moving) end(); });
+  // Capture phase: before Leaflet sees it.
+  map.getContainer().addEventListener('click', (event) => {
+    if (!suppressClick) return;
+    event.stopPropagation();
+    event.preventDefault();
+  }, true);
+
+  return { start };
 }
 
 // Pin html: "free/total", coloured by whether anything is free. Stations without live status in the data are

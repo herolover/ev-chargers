@@ -173,8 +173,8 @@ reaches your connection, e.g. by putting the site behind Cloudflare's proxy.
 - Clusters (zoomed out) show the number of free sockets inside them; tap one to zoom in. Grey pins and clusters
   have no live status (Belgium): open a station to look it up. Red means none, amber means under 25 %, green means more.
 - The bottom bar switches where distances are measured from: **Me** (live location) or a saved place
-  ("350 m from Work"). When signed in: **+** then a tap on the map adds a place. Drag a place's marker to move
-  it, or tap it to remove it. The round initial is your account (tap to sign out).
+  ("350 m from Work"). When signed in: **+** then a tap on the map adds a place. Hold a place's marker (~½ s) until
+  it turns blue, then drag it to move it (a plain drag pans the map); tap it to remove it. The round initial is your account (tap to sign out).
 - Sockets: where the feed reports each charging point (NL, Belgium after a lookup, Eco-Movement Luxembourg),
   the popup lists them, one row per state with identical rows merged: "Free ×2", "In use · 13 min",
   "In use · 6 h ×8", "Out of order", "No status" (the operator sends none; a station with no status at all is a
@@ -186,8 +186,8 @@ reaches your connection, e.g. by putting the site behind Cloudflare's proxy.
   in a session (e.g. idle fees after 2 hours) and parking fees are left out. Feeds that state a VAT rate publish
   prices without VAT, so it's added (NDW: Fastned 0.6364 + 21% = €0.77); prices without a rate are shown as
   published. One line per distinct tariff at the station (e.g. AC and DC), cheapest first.
-- **Busy times** (in the popup, fetched when it opens; not part of the map data): share of sockets in use by hour for a chosen
-  weekday (today by default, current hour highlighted) and by weekday. Every refresh samples each NL/LU station
+- **Busy times** (in the popup, fetched when it opens; not part of the map data): a row of weekdays showing how busy each
+  is (tap one to select it; today by default, marked with a dot) and the selected day by hour (current hour highlighted). Every refresh samples each NL/LU station
   into one of 168 weekday-hour buckets in `data/stats.db` (~210 MB, fixed size). Older weeks fade with a 4-week
   half-life, so it reflects roughly the last 1-3 months. Belgium has none (no bulk status). It needs a few weeks
   of collecting to be reliable; collection starts when the server does.

@@ -189,7 +189,7 @@ function renderPlaces() {
     picking: Boolean(state.cancelPick),
     account: state.account,
   });
-  map.showPlaces(state.places, (place) => placePopup(place, removePlace), onPlaceDragged);
+  map.showPlaces(state.places, (place) => placePopup(place, removePlace), onPlaceMoved);
 }
 
 // "+" starts pick mode: the next tap on the map becomes the place. Tapping it again cancels.
@@ -215,7 +215,7 @@ function stopPicking() {
   if (state.generatedAt) showUpdated(); // restore the normal status line
 }
 
-async function onPlaceDragged(place, point) {
+async function onPlaceMoved(place, point) {
   const moved = await saving(() => movePlace(place.id, point));
   if (moved) state.places = state.places.map((p) => (p.id === moved.id ? moved : p));
   renderPlaces(); // on failure this puts the marker back where it was
